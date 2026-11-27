@@ -26,3 +26,17 @@ def read_file(path: Path) -> bytes:
         raise FileAccessError(f"Permesso negato sul file «{path.name}».") from exc
     except OSError as exc:
         raise FileAccessError(f"Impossibile leggere «{path.name}»: {exc.strerror}.") from exc
+
+
+def write_file(path: Path, data: bytes) -> None:
+    """Scrive `path` in un colpo solo (prima su file temporaneo accanto, poi sostituzione)."""
+    temp = path.with_name(path.name + ".tmp")
+    try:
+        temp.write_bytes(data)
+        temp.replace(path)
+    except PermissionError as exc:
+        raise FileAccessError(f"Permesso negato: impossibile scrivere «{path.name}».") from exc
+    except OSError as exc:
+        raise FileAccessError(f"Impossibile scrivere «{path.name}»: {exc.strerror}.") from exc
+    finally:
+        temp.unlink(missing_ok=True)

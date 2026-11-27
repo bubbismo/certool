@@ -6,6 +6,7 @@ from certool.core.errors import (
     Pkcs12PasswordError,
     Pkcs12PasswordRequiredError,
 )
+from certool.core.export import UnsupportedFormatError
 from certool.infrastructure.files import FileAccessError
 
 __all__ = [
@@ -14,4 +15,5 @@ __all__ = [
     "FormatNotRecognizedError",
     "Pkcs12PasswordError",
     "Pkcs12PasswordRequiredError",
+    "UnsupportedFormatError",
 ]

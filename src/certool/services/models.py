@@ -1,5 +1,6 @@
 """Modelli dati esposti all'interfaccia (ri-esportati dal core)."""
 
+from certool.core.export import OutputFormat
 from certool.core.models import (
     CertInfo,
     ChainLink,
@@ -20,4 +21,5 @@ __all__ = [
     "KeyInfo",
     "LinkStatus",
     "NameAttribute",
+    "OutputFormat",
 ]

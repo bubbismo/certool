@@ -16,9 +16,11 @@ from PySide6.QtWidgets import (
 )
 
 from certool.services.errors import CerToolError, Pkcs12PasswordError, Pkcs12PasswordRequiredError
+from certool.services.extraction import ExtractItem, available_items
 from certool.services.inspection import InspectionResult, inspect_file
 from certool.services.models import LinkStatus
 from certool.ui.cert_detail_view import CertDetailView, expiry_color
+from certool.ui.extract_flow import run_extract
 from certool.ui.password_dialog import ask_password
 from certool.ui.theme import apply_theme
 
@@ -32,6 +34,7 @@ class MainWindow(QMainWindow):
         self.resize(1000, 680)
         self.setAcceptDrops(True)
         self._result: InspectionResult | None = None
+        self._source: tuple[Path, str | None] | None = None  # file aperto e sua password
 
         self._placeholder = QLabel("Apri un certificato (Ctrl+O) o trascinalo qui")
         self._placeholder.setAlignment(Qt.AlignmentFlag.AlignCenter)
@@ -65,6 +68,21 @@ class MainWindow(QMainWindow):
         open_action.triggered.connect(self._choose_file)
         file_menu = self.menuBar().addMenu("File")
         file_menu.addAction(open_action)
+
+        extract_menu = self.menuBar().addMenu("Estrai")
+        self._extract_actions: dict[ExtractItem, QAction] = {}
+        labels = {
+            ExtractItem.CERTIFICATE: "Certificato selezionato...",
+            ExtractItem.PUBLIC_KEY: "Chiave pubblica del certificato selezionato...",
+            ExtractItem.PRIVATE_KEY: "Chiave privata...",
+            ExtractItem.CHAIN: "Catena CA...",
+        }
+        for item, label in labels.items():
+            action = extract_menu.addAction(label)
+            action.setEnabled(False)
+            action.triggered.connect(lambda _=False, i=item: self._extract(i))
+            self._extract_actions[item] = action
+        file_menu.addSeparator()
         file_menu.addAction("Esci", self.close)
 
         toggle = QAction("Tema scuro", self, checkable=True)
@@ -106,6 +124,7 @@ class MainWindow(QMainWindow):
                 QMessageBox.warning(self, "Impossibile aprire il file", str(exc))
                 return
             else:
+                self._source = (path, password)
                 self._show_result(result)
                 return
             password = ask_password(self, path.name, error)
@@ -144,8 +163,17 @@ class MainWindow(QMainWindow):
         if result.friendly_name:
             parts.append(f"Nome: {result.friendly_name}")
         self._summary.setText("\n".join(parts))
+        available = available_items(result)
+        for item, action in self._extract_actions.items():
+            action.setEnabled(item in available)
         self._stack.setCurrentIndex(1)
         self._chain.setCurrentRow(0)
+
+    def _extract(self, item: ExtractItem) -> None:
+        if self._result is None or self._source is None:
+            return
+        path, password = self._source
+        run_extract(self, path, password, self._result, item, max(self._chain.currentRow(), 0))
 
     def _display_name(self, index: int) -> str:
         assert self._result is not None
