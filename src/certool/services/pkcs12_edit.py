@@ -51,12 +51,20 @@ def rewrite_pkcs12(
     if not looks_like_pkcs12(data):
         raise FormatNotRecognizedError("Il file non è un P12/PFX.")
     password = source_password.encode("utf-8") if source_password else None
-    original = load_pkcs12(data, password)
-    new_bytes = serialize_pkcs12(original, new_password.encode("utf-8"), profile)
-    reloaded = load_pkcs12(new_bytes, new_password.encode("utf-8"))
-    if _fingerprint(original) != _fingerprint(reloaded):
+    return save_bundle(load_pkcs12(data, password), new_password, profile, destination)
+
+
+def save_bundle(
+    bundle: Pkcs12Bundle, new_password: str, profile: Pkcs12Profile, destination: Path
+) -> Pkcs12Protection | None:
+    """Cifra `bundle`, verifica il risultato riaprendolo e solo allora scrive `destination`."""
+    password = new_password.encode("utf-8")
+    new_bytes = serialize_pkcs12(bundle, password, profile)
+    reloaded = load_pkcs12(new_bytes, password)
+    if _fingerprint(bundle) != _fingerprint(reloaded):
         raise Pkcs12VerificationError(
-            "Verifica fallita: il nuovo P12 non coincide con l'originale. Nessun file scritto."
+            "Verifica fallita: il nuovo P12 non coincide con i dati di partenza. "
+            "Nessun file scritto."
         )
     write_file(destination, new_bytes)
     return analyze_protection(new_bytes)

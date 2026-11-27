@@ -18,6 +18,7 @@ where = ["src"]
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 pythonpath = ["src"]
+markers = ["real_kdf: usa le iterazioni PBKDF2 reali (lento)"]
 
 [tool.ruff]
 line-length = 100

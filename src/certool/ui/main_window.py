@@ -22,6 +22,7 @@ from certool.services.models import LinkStatus
 from certool.ui.cert_detail_view import CertDetailView, expiry_color
 from certool.ui.convert_flow import run_convert
 from certool.ui.extract_flow import run_extract
+from certool.ui.p12_create_flow import run_create
 from certool.ui.p12_flow import protection_text, run_rewrite
 from certool.ui.password_dialog import ask_password
 from certool.ui.theme import apply_theme
@@ -90,6 +91,7 @@ class MainWindow(QMainWindow):
             "P12: cambia password o ricifra...", self._rewrite
         )
         self._rewrite_action.setEnabled(False)
+        tools_menu.addAction("Crea P12 da chiave e certificato...", self._create_p12)
         file_menu.addSeparator()
         file_menu.addAction("Esci", self.close)
 
@@ -181,6 +183,16 @@ class MainWindow(QMainWindow):
 
     def _convert(self) -> None:
         run_convert(self)
+
+    def _create_p12(self) -> None:
+        created = run_create(self)
+        if created is None:
+            return
+        path, password = created
+        answer = QMessageBox.question(self, "Aprire il P12?", "Vuoi aprire subito il P12 creato?")
+        if answer == QMessageBox.StandardButton.Yes:
+            self._source = (path, password)
+            self._show_result(inspect_file(path, password))
 
     def _rewrite(self) -> None:
         if self._result is None or self._source is None:

@@ -15,3 +15,11 @@ class Pkcs12PasswordRequiredError(CerToolError):
 
 class Pkcs12PasswordError(CerToolError):
     """Password errata o P12 danneggiato (non sono distinguibili)."""
+
+
+class PrivateKeyPasswordRequiredError(CerToolError):
+    """La chiave privata è cifrata e serve la password."""
+
+
+class PrivateKeyPasswordError(CerToolError):
+    """Password errata per la chiave privata, oppure chiave danneggiata."""

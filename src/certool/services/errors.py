@@ -6,9 +6,12 @@ from certool.core.errors import (
     FormatNotRecognizedError,
     Pkcs12PasswordError,
     Pkcs12PasswordRequiredError,
+    PrivateKeyPasswordError,
+    PrivateKeyPasswordRequiredError,
 )
 from certool.core.export import UnsupportedFormatError
 from certool.infrastructure.files import FileAccessError
+from certool.services.pkcs12_create import KeyCertificateMismatchError
 from certool.services.pkcs12_edit import Pkcs12VerificationError
 
 __all__ = [
@@ -16,8 +19,11 @@ __all__ = [
     "ConversionError",
     "FileAccessError",
     "FormatNotRecognizedError",
+    "KeyCertificateMismatchError",
     "Pkcs12PasswordError",
     "Pkcs12PasswordRequiredError",
     "Pkcs12VerificationError",
+    "PrivateKeyPasswordError",
+    "PrivateKeyPasswordRequiredError",
     "UnsupportedFormatError",
 ]

@@ -241,3 +241,12 @@ def test_verifica_fallita_non_scrive(
     with pytest.raises(Pkcs12VerificationError):
         rewrite_pkcs12(legacy_path, OLD_PW, NEW_PW, Pkcs12Profile.MODERN, dest)
     assert not dest.exists()
+
+
+@pytest.mark.real_kdf
+def test_profilo_moderno_usa_le_iterazioni_raccomandate(material: dict[str, Any]) -> None:
+    bundle = Pkcs12Bundle(material["key"], material["leaf"])
+    info = analyze_protection(serialize_pkcs12(bundle, b"pw", Pkcs12Profile.MODERN))
+    assert info is not None
+    assert info.key_encryption is not None
+    assert "600000 iterazioni" in info.key_encryption

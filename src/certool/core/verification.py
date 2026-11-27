@@ -81,3 +81,25 @@ def verify_chain(certs: list[x509.Certificate]) -> ChainReport:
                 link = ChainLink(i, j, LinkStatus.SIGNATURE_INVALID)
         links.append(link)
     return ChainReport(tuple(links))
+
+
+def order_chain(main: x509.Certificate, others: list[x509.Certificate]) -> list[x509.Certificate]:
+    """Dispone `others` dall'emittente di `main` verso la radice; quelli non collegati in coda.
+
+    Toglie i duplicati e `main` stesso. L'ordine foglia → intermedia → radice è quello atteso
+    da molti software, che spesso non riordinano la catena.
+    """
+    pool: list[x509.Certificate] = []
+    for cert in others:
+        if cert != main and cert not in pool:
+            pool.append(cert)
+    ordered: list[x509.Certificate] = []
+    current = main
+    while True:
+        issuer = next((c for c in pool if c.subject == current.issuer), None)
+        if issuer is None or current.subject == current.issuer:
+            break
+        ordered.append(issuer)
+        pool.remove(issuer)
+        current = issuer
+    return ordered + pool

@@ -20,7 +20,7 @@ from certool.services.inspection import InspectionResult
 from certool.services.models import Pkcs12Profile, Pkcs12Protection
 from certool.services.pkcs12_edit import rewrite_pkcs12
 
-_PROFILE_LABELS = {
+PROFILE_LABELS = {
     Pkcs12Profile.MODERN: "Moderno: AES-256, SHA-256 (consigliato)",
     Pkcs12Profile.COMPATIBLE: "Compatibile: 3DES, SHA-1 (solo per software datato)",
 }
@@ -64,7 +64,7 @@ class _RewriteDialog(QDialog):
         self._confirm = QLineEdit()
         self._confirm.setEchoMode(QLineEdit.EchoMode.Password)
         self._profile = QComboBox()
-        for profile, label in _PROFILE_LABELS.items():
+        for profile, label in PROFILE_LABELS.items():
             self._profile.addItem(label, profile)
         form.addRow("Nuova password", self._password)
         form.addRow("Conferma", self._confirm)

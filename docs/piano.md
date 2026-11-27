@@ -14,7 +14,7 @@ Decisioni: Python 3.12, venv + pip, PySide6-Essentials, PyInstaller `--onefile`.
 | 7 | Estrazione | fatta |
 | 8 | Conversione PEM/DER/Base64 | fatta |
 | 9a | P12: cambio password, ricifratura con algoritmi moderni, analisi della cifratura | fatta |
-| 9b | P12: creazione da chiave privata, certificato e catena | |
+| 9b | P12: creazione da chiave privata, certificato e catena | fatta |
 | 10 | CSR (generazione e lettura) | |
 | 11 | Lettore completo: core (QCStatements, ETSI, CRL, AIA) | |
 | 12 | Lettore completo: UI (albero e testo) | |

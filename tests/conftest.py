@@ -28,3 +28,10 @@ def self_signed_cert(rsa_key: rsa.RSAPrivateKey) -> x509.Certificate:
         .not_valid_after(now + timedelta(days=365))
         .sign(rsa_key, hashes.SHA256())
     )
+
+
+@pytest.fixture(autouse=True)
+def _fast_kdf(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Riduce le iterazioni PBKDF2 dei P12 nei test (600.000 rallentano molto la suite)."""
+    if request.node.get_closest_marker("real_kdf") is None:
+        monkeypatch.setattr("certool.core.pkcs12.MODERN_ITERATIONS", 1000)
