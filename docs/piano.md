@@ -15,7 +15,9 @@ Decisioni: Python 3.12, venv + pip, PySide6-Essentials, PyInstaller `--onefile`.
 | 8 | Conversione PEM/DER/Base64 | fatta |
 | 9a | P12: cambio password, ricifratura con algoritmi moderni, analisi della cifratura | fatta |
 | 9b | P12: creazione da chiave privata, certificato e catena | fatta |
-| 10 | CSR (generazione e lettura) | |
+| 10a | CSR: lettura e visualizzazione di una CSR esistente | fatta |
+| 10b | CSR: generazione di chiave (RSA, EC) e CSR con soggetto, SAN, key usage ed EKU | |
+| 10c | CSR: estensioni personalizzate (OID + valore grezzo) e campi dei profili | |
 | 11 | Lettore completo: core (QCStatements, ETSI, CRL, AIA) | |
 | 12 | Lettore completo: UI (albero e testo) | |
 | 13 | Rifinitura | |

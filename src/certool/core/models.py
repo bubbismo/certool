@@ -89,3 +89,18 @@ class ChainReport:
             link.status in (LinkStatus.SELF_SIGNED_OK, LinkStatus.SIGNATURE_OK)
             for link in self.links
         ) and any(link.status is LinkStatus.SELF_SIGNED_OK for link in self.links)
+
+
+@dataclass(frozen=True)
+class CsrInfo:
+    """Contenuto di una richiesta di certificato (CSR)."""
+
+    subject: str
+    subject_attributes: tuple[NameAttribute, ...]
+    public_key: KeyInfo
+    signature_algorithm: str
+    signature_algorithm_oid: str
+    signature_valid: bool  # la CSR è firmata correttamente con la chiave che contiene
+    sha256: str  # impronta del DER della richiesta
+    extensions: tuple[ExtensionInfo, ...]  # quelle richieste (extensionRequest)
+    other_attributes: tuple[tuple[str, str], ...]  # (nome, valore) di altri attributi

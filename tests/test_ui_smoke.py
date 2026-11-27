@@ -57,3 +57,24 @@ def test_p12_obsoleto_abilita_la_ricifratura_e_lo_segnala(
     window._show_result(inspect_bytes(data, "v.p12", "pw"))
     assert window._rewrite_action.isEnabled()
     assert "OBSOLETA" in window._summary.text()
+
+
+def test_apertura_csr(rsa_key: rsa.RSAPrivateKey, tmp_path: Path) -> None:
+    from cryptography.x509.oid import NameOID
+
+    _app = QApplication.instance() or QApplication([])
+    csr = (
+        x509.CertificateSigningRequestBuilder()
+        .subject_name(x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "Richiedente")]))
+        .add_extension(x509.SubjectAlternativeName([x509.DNSName("a.test")]), critical=False)
+        .sign(rsa_key, hashes.SHA256())
+    )
+    path = tmp_path / "r.csr"
+    path.write_bytes(csr.public_bytes(serialization.Encoding.PEM))
+    window = MainWindow()
+    window.open_path(path)
+    assert window.windowTitle() == "CerTool - r.csr"
+    assert window._chain.item(0).text() == "CSR: Richiedente"
+    assert "Firma: valida" in window._summary.text()
+    assert window._detail._form.rowCount() >= 6  # righe base + sezione e voci delle estensioni
+    assert not any(a.isEnabled() for a in window._extract_actions.values())

@@ -44,7 +44,7 @@ def _load_pem(data: bytes) -> list[x509.Certificate]:
         raise FormatNotRecognizedError("Il certificato PEM è danneggiato o incompleto.") from exc
 
 
-def _attributes(name: x509.Name) -> tuple[NameAttribute, ...]:
+def name_attributes(name: x509.Name) -> tuple[NameAttribute, ...]:
     result = []
     for attr in name:
         label = attr.oid._name
@@ -56,6 +56,11 @@ def _attributes(name: x509.Name) -> tuple[NameAttribute, ...]:
             )
         )
     return tuple(result)
+
+
+def signature_name(oid: x509.ObjectIdentifier) -> str:
+    """Nome dell'algoritmo di firma, o l'OID se non è noto alla libreria."""
+    return oid.dotted_string if oid._name == _UNKNOWN else oid._name
 
 
 def describe_key(public_key: object) -> KeyInfo:
@@ -78,12 +83,12 @@ def _hex(data: bytes) -> str:
 
 def describe_certificate(cert: x509.Certificate) -> CertInfo:
     oid = cert.signature_algorithm_oid
-    signature = oid.dotted_string if oid._name == _UNKNOWN else oid._name
+    signature = signature_name(oid)
     return CertInfo(
         subject=cert.subject.rfc4514_string(),
-        subject_attributes=_attributes(cert.subject),
+        subject_attributes=name_attributes(cert.subject),
         issuer=cert.issuer.rfc4514_string(),
-        issuer_attributes=_attributes(cert.issuer),
+        issuer_attributes=name_attributes(cert.issuer),
         serial_number_hex=f"{cert.serial_number:X}",
         version=cert.version.name,
         not_before=cert.not_valid_before_utc,

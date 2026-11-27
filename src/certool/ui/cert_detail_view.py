@@ -3,7 +3,15 @@
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QFormLayout, QLabel, QScrollArea, QWidget
 
-from certool.services.models import CertInfo, ExpiryInfo, ExpiryStatus, NameAttribute
+from certool.services.models import (
+    CertInfo,
+    CsrInfo,
+    ExpiryInfo,
+    ExpiryStatus,
+    ExtensionInfo,
+    KeyInfo,
+    NameAttribute,
+)
 
 
 def _fmt_date(value: object) -> str:
@@ -33,6 +41,11 @@ def expiry_color(expiry: ExpiryInfo) -> str:
     return STATUS_COLORS[expiry.status]
 
 
+def _key_text(key: KeyInfo) -> str:
+    text = key.algorithm + (f" {key.size_bits} bit" if key.size_bits else "")
+    return text + (f" ({key.detail})" if key.detail else "")
+
+
 def _fmt_name(attrs: tuple[NameAttribute, ...]) -> str:
     return "\n".join(f"{a.label} = {a.value}" for a in attrs)
 
@@ -54,10 +67,7 @@ class CertDetailView(QScrollArea):
         self, info: CertInfo, expiry: ExpiryInfo, chain_text: str | None = None
     ) -> None:
         self.clear()
-        key = info.public_key
-        key_text = key.algorithm + (f" {key.size_bits} bit" if key.size_bits else "")
-        if key.detail:
-            key_text += f" ({key.detail})"
+        key_text = _key_text(info.public_key)
         rows = [
             ("Soggetto", _fmt_name(info.subject_attributes)),
             ("Emittente", _fmt_name(info.issuer_attributes)),
@@ -76,9 +86,30 @@ class CertDetailView(QScrollArea):
         self.add_row("Scadenza", expiry_text(expiry), color=expiry_color(expiry), bold=True)
         if chain_text:
             self.add_row("Catena", chain_text)
-        if info.extensions:
-            self.add_section(f"Estensioni ({len(info.extensions)})")
-        for ext in info.extensions:
+        self._add_extensions(info.extensions, "Estensioni")
+
+    def show_csr(self, info: CsrInfo) -> None:
+        self.clear()
+        rows = [
+            ("Soggetto", _fmt_name(info.subject_attributes)),
+            ("Chiave pubblica", _key_text(info.public_key)),
+            ("Algoritmo di firma", f"{info.signature_algorithm} ({info.signature_algorithm_oid})"),
+            ("Impronta SHA-256", info.sha256),
+        ]
+        for label, value in rows:
+            self.add_row(label, value)
+        if info.signature_valid:
+            self.add_row("Firma della richiesta", "Valida ✔", color="#1e8e3e", bold=True)
+        else:
+            self.add_row("Firma della richiesta", "NON valida ✘", color="#d93025", bold=True)
+        for name, value in info.other_attributes:
+            self.add_row(f"Attributo {name}", value)
+        self._add_extensions(info.extensions, "Estensioni richieste")
+
+    def _add_extensions(self, extensions: tuple[ExtensionInfo, ...], heading: str) -> None:
+        if extensions:
+            self.add_section(f"{heading} ({len(extensions)})")
+        for ext in extensions:
             title = ext.name + (" [critica]" if ext.critical else "")
             if not ext.decoded:
                 title += " [dato grezzo]"

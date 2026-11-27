@@ -15,6 +15,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from certool.services.csr import CsrInspection, inspect_csr_file, is_csr_file
 from certool.services.errors import CerToolError, Pkcs12PasswordError, Pkcs12PasswordRequiredError
 from certool.services.extraction import ExtractItem, available_items
 from certool.services.inspection import InspectionResult, inspect_file
@@ -121,6 +122,9 @@ class MainWindow(QMainWindow):
             self.open_path(Path(urls[0].toLocalFile()))
 
     def open_path(self, path: Path) -> None:
+        if is_csr_file(path):
+            self._open_csr(path)
+            return
         password: str | None = None
         error: str | None = None
         while True:
@@ -141,7 +145,36 @@ class MainWindow(QMainWindow):
             if password is None:
                 return
 
+    def _open_csr(self, path: Path) -> None:
+        try:
+            inspection = inspect_csr_file(path)
+        except CerToolError as exc:
+            QMessageBox.warning(self, "Impossibile aprire il file", str(exc))
+            return
+        self._show_csr(inspection)
+
     # --- visualizzazione ---
+
+    def _show_csr(self, inspection: CsrInspection) -> None:
+        self._result = None
+        self._source = None
+        self.setWindowTitle(f"CerTool - {inspection.file_name}")
+        info = inspection.info
+        self._chain.clear()
+        cn = next((a.value for a in info.subject_attributes if a.label == "commonName"), None)
+        self._chain.addItem(f"CSR: {cn or info.subject}")
+        valid = "valida ✔" if info.signature_valid else "NON valida ✘"
+        lines = [
+            f"Formato: {inspection.source_format}",
+            "Richiesta di certificato (CSR)",
+            f"Firma: {valid}",
+        ]
+        self._summary.setText("\n".join(lines))
+        for action in self._extract_actions.values():
+            action.setEnabled(False)
+        self._rewrite_action.setEnabled(False)
+        self._stack.setCurrentIndex(1)
+        self._detail.show_csr(info)
 
     def _show_result(self, result: InspectionResult) -> None:
         self._result = result

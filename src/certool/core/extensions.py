@@ -97,8 +97,12 @@ def _raw_lines(value: x509.ExtensionType) -> list[str]:
 
 
 def describe_extensions(cert: x509.Certificate) -> tuple[ExtensionInfo, ...]:
+    return describe_extension_list(cert.extensions)
+
+
+def describe_extension_list(extensions: x509.Extensions) -> tuple[ExtensionInfo, ...]:
     result = []
-    for ext in cert.extensions:
+    for ext in extensions:
         decoder = _DECODERS.get(type(ext.value))
         decoded = decoder is not None
         values = decoder(ext.value) if decoder else _raw_lines(ext.value)
