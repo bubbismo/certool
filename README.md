@@ -22,4 +22,10 @@ python -m venv .venv
 
 ## Build
 
-Vedi la sezione build (in arrivo con la fetta 1).
+```powershell
+.\scriptsuild.ps1
+```
+
+Produce `dist\CerTool.exe` (circa 35 MB): eseguibile unico, da lanciare con doppio clic, senza installazione né permessi di amministratore. Non è versionato.
+
+Note: al primo avvio l'exe si decomprime in una cartella temporanea dell'utente, quindi parte con qualche secondo di ritardo. Alcuni antivirus aziendali possono segnalare gli exe PyInstaller; in tal caso si valuta la modalità `--onedir`.
