@@ -7,6 +7,7 @@ from cryptography import x509  # noqa: E402
 from cryptography.hazmat.primitives import hashes, serialization  # noqa: E402
 from cryptography.hazmat.primitives.asymmetric import rsa  # noqa: E402
 from cryptography.hazmat.primitives.serialization import pkcs12  # noqa: E402
+from PySide6.QtCore import Qt  # noqa: E402
 from PySide6.QtWidgets import QApplication, QFormLayout  # noqa: E402
 
 from certool.services.inspection import inspect_bytes  # noqa: E402
@@ -112,3 +113,43 @@ def test_dialogo_csr_segnala_errori_senza_chiudersi() -> None:
     dialog._extra_subject.setPlainText("senza uguale")
     dialog._validate()
     assert "OID=valore" in dialog._error.text()
+
+
+def test_dialogo_csr_estensioni_personalizzate_e_attributi() -> None:
+    from PySide6.QtWidgets import QComboBox
+
+    from certool.ui.csr_flow import _GenerateDialog
+
+    _app = QApplication.instance() or QApplication([])
+    dialog = _GenerateDialog(None)  # type: ignore[arg-type]
+    dialog._subject[-2][1].setText("Prova")  # CN
+    dialog._policies.setPlainText("0.4.0.194112.1.2\n1.2.3.4")
+    dialog._attributes.setPlainText("1.2.840.113549.1.9.7=segreto")
+    dialog.add_custom_row()
+    dialog.add_custom_row()  # riga vuota: ignorata
+    dialog._custom.item(0, 0).setText("1.3.6.1.4.1.99999.1")
+    dialog._custom.item(0, 1).setText("profilo-x")
+    combo = dialog._custom.cellWidget(0, 2)
+    assert isinstance(combo, QComboBox)
+    assert combo.currentData().name == "HEX_DER"  # predefinito: valore grezzo esadecimale
+    combo.setCurrentIndex(1)  # UTF8String
+    dialog._custom.item(0, 3).setCheckState(Qt.CheckState.Checked)
+    request = dialog.form().request
+    assert request.certificate_policies == ("0.4.0.194112.1.2", "1.2.3.4")
+    assert [(a.oid, a.value) for a in request.attributes] == [("1.2.840.113549.1.9.7", "segreto")]
+    assert len(request.custom_extensions) == 1
+    ext = request.custom_extensions[0]
+    assert ext.critical
+    assert ext.value == b"\x0c\x09profilo-x"
+    dialog._validate()
+    assert dialog._error.text() == ""
+
+    # valore esadecimale non DER: errore con il numero di riga, senza chiudere il dialogo
+    combo.setCurrentIndex(0)  # esadecimale
+    dialog._custom.item(0, 1).setText("0C03")
+    dialog._error.setText("")
+    dialog._validate()
+    assert "riga 1" in dialog._error.text()
+    dialog._custom.item(0, 0).setText("non-oid")
+    dialog._validate()
+    assert "OID" in dialog._error.text()

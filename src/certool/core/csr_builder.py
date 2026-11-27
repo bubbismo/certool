@@ -11,6 +11,7 @@ from cryptography.hazmat.primitives.asymmetric import ec, rsa
 from cryptography.hazmat.primitives.asymmetric.types import CertificateIssuerPrivateKeyTypes
 from cryptography.x509.oid import ExtendedKeyUsageOID, NameOID
 
+from certool.core import der
 from certool.core.errors import CerToolError
 
 
@@ -103,6 +104,30 @@ class SubjectEntry:
     value: str
 
 
+class ValueEncoding(Enum):
+    """Come trasformare il testo inserito nel valore di un'estensione."""
+
+    HEX_DER = "Esadecimale (DER già codificato)"
+    UTF8_STRING = "Testo UTF8String"
+    IA5_STRING = "Testo IA5String (ASCII)"
+    PRINTABLE_STRING = "Testo PrintableString"
+
+
+@dataclass(frozen=True)
+class CustomExtension:
+    oid: str
+    value: bytes  # contenuto DER dell'estensione (già codificato)
+    critical: bool = False
+
+
+@dataclass(frozen=True)
+class CustomAttribute:
+    """Attributo della CSR (non del soggetto), es. challengePassword. Valore come UTF8String."""
+
+    oid: str
+    value: str
+
+
 @dataclass(frozen=True)
 class CsrRequest:
     subject: tuple[SubjectEntry, ...]
@@ -111,6 +136,38 @@ class CsrRequest:
     key_usage_critical: bool = True
     extended_key_usages: tuple[str, ...] = ()  # OID in forma puntata
     signature_hash: SignatureHash = SignatureHash.SHA256
+    certificate_policies: tuple[str, ...] = ()  # OID delle policy, in forma puntata
+    custom_extensions: tuple[CustomExtension, ...] = ()
+    attributes: tuple[CustomAttribute, ...] = ()
+
+
+_STRING_TAGS = {
+    ValueEncoding.UTF8_STRING: 0x0C,
+    ValueEncoding.PRINTABLE_STRING: 0x13,
+    ValueEncoding.IA5_STRING: 0x16,
+}
+_HEX_CLEAN = re.compile(r"(?i)0x|[\s:,-]")
+
+
+def encode_extension_value(encoding: ValueEncoding, text: str) -> bytes:
+    """Trasforma il testo inserito dall'utente nel valore DER dell'estensione."""
+    if encoding is ValueEncoding.HEX_DER:
+        digits = _HEX_CLEAN.sub("", text)
+        try:
+            raw = bytes.fromhex(digits)
+        except ValueError as exc:
+            raise CsrBuildError("Il valore esadecimale contiene caratteri non validi.") from exc
+        if der.parse_single(raw) is None:
+            raise CsrBuildError(
+                "Il valore non è un oggetto DER valido (un solo elemento completo, "
+                "es. 0C03616263 per la stringa «abc»)."
+            )
+        return raw
+    if encoding is ValueEncoding.PRINTABLE_STRING and not _PRINTABLE_CHARS.fullmatch(text):
+        raise CsrBuildError("Il testo contiene caratteri non ammessi in una PrintableString.")
+    if encoding is ValueEncoding.IA5_STRING and not text.isascii():
+        raise CsrBuildError("Il testo deve contenere solo caratteri ASCII (IA5String).")
+    return der.encode_tlv(_STRING_TAGS[encoding], text.encode("utf-8"))
 
 
 _SAN_PREFIXES = {"dns": "dns", "email": "email", "mail": "email", "uri": "uri", "ip": "ip"}
@@ -228,6 +285,39 @@ def build_csr(
             raise CsrBuildError(f"OID non valido negli Extended Key Usage: {exc}") from exc
         builder = builder.add_extension(x509.ExtendedKeyUsage(oids), critical=False)
     try:
+        builder = _add_extras(builder, request)
         return builder.sign(key, _HASHES[request.signature_hash])
-    except ValueError as exc:  # es. caratteri non ammessi in un campo del soggetto
+    except ValueError as exc:  # es. caratteri non ammessi o estensione duplicata
         raise CsrBuildError(f"Impossibile costruire la CSR: {exc}") from exc
+
+
+_OID_EXTENSION_REQUEST = "1.2.840.113549.1.9.14"
+
+
+def _parse_oid(text: str, what: str) -> x509.ObjectIdentifier:
+    try:
+        return x509.ObjectIdentifier(text.strip())
+    except ValueError as exc:
+        raise CsrBuildError(f"OID non valido in «{what}»: «{text.strip()}».") from exc
+
+
+def _add_extras(
+    builder: x509.CertificateSigningRequestBuilder, request: CsrRequest
+) -> x509.CertificateSigningRequestBuilder:
+    policies = [p for p in request.certificate_policies if p.strip()]
+    if policies:
+        info = [
+            x509.PolicyInformation(_parse_oid(p, "Certificate policies"), None) for p in policies
+        ]
+        builder = builder.add_extension(x509.CertificatePolicies(info), critical=False)
+    for ext in request.custom_extensions:
+        oid = _parse_oid(ext.oid, "Estensioni personalizzate")
+        builder = builder.add_extension(
+            x509.UnrecognizedExtension(oid, ext.value), critical=ext.critical
+        )
+    for attribute in request.attributes:
+        oid = _parse_oid(attribute.oid, "Attributi della CSR")
+        if oid.dotted_string == _OID_EXTENSION_REQUEST:
+            raise CsrBuildError("L'attributo extensionRequest è gestito dalle estensioni.")
+        builder = builder.add_attribute(oid, attribute.value.encode("utf-8"))
+    return builder

@@ -16,13 +16,18 @@ from PySide6.QtWidgets import (
     QFrame,
     QGridLayout,
     QGroupBox,
+    QHBoxLayout,
+    QHeaderView,
     QLabel,
     QLineEdit,
     QListWidget,
     QListWidgetItem,
     QMessageBox,
     QPlainTextEdit,
+    QPushButton,
     QScrollArea,
+    QTableWidget,
+    QTableWidgetItem,
     QVBoxLayout,
     QWidget,
 )
@@ -32,9 +37,13 @@ from certool.services.csr_generation import (
     KEY_USAGE_FLAGS,
     SUBJECT_FIELDS,
     CsrRequest,
+    CustomAttribute,
+    CustomExtension,
     KeyAlgorithm,
     SignatureHash,
     SubjectEntry,
+    ValueEncoding,
+    encode_extension_value,
     generate_key_and_csr,
     validate_request,
 )
@@ -155,6 +164,45 @@ class _GenerateDialog(QDialog):
         usage_layout.addWidget(self._extra_eku)
         layout.addWidget(usage_box)
 
+        policy_box = QGroupBox("Certificate policies (un OID per riga)")
+        policy_layout = QVBoxLayout(policy_box)
+        self._policies = QPlainTextEdit()
+        self._policies.setPlaceholderText("Es. 0.4.0.194112.1.2")
+        self._policies.setMaximumHeight(60)
+        policy_layout.addWidget(self._policies)
+        layout.addWidget(policy_box)
+
+        custom_box = QGroupBox("Estensioni personalizzate")
+        custom_layout = QVBoxLayout(custom_box)
+        self._custom = QTableWidget(0, 4)
+        self._custom.setHorizontalHeaderLabels(["OID", "Valore", "Codifica del valore", "Critica"])
+        self._custom.horizontalHeader().setStretchLastSection(False)
+        self._custom.horizontalHeader().setSectionResizeMode(1, QHeaderView.ResizeMode.Stretch)
+        self._custom.setColumnWidth(0, 170)
+        self._custom.setColumnWidth(2, 210)
+        self._custom.setMinimumHeight(120)
+        custom_layout.addWidget(self._custom)
+        custom_buttons = QHBoxLayout()
+        add_row = QPushButton("Aggiungi estensione")
+        add_row.clicked.connect(self.add_custom_row)
+        remove_row = QPushButton("Rimuovi la riga selezionata")
+        remove_row.clicked.connect(self._remove_custom_row)
+        custom_buttons.addWidget(add_row)
+        custom_buttons.addWidget(remove_row)
+        custom_buttons.addStretch()
+        custom_layout.addLayout(custom_buttons)
+        layout.addWidget(custom_box)
+
+        attributes_box = QGroupBox(
+            "Attributi della CSR, non del soggetto (OID=valore, uno per riga)"
+        )
+        attributes_layout = QVBoxLayout(attributes_box)
+        self._attributes = QPlainTextEdit()
+        self._attributes.setPlaceholderText("Es. 1.2.840.113549.1.9.7=challengePassword")
+        self._attributes.setMaximumHeight(60)
+        attributes_layout.addWidget(self._attributes)
+        layout.addWidget(attributes_box)
+
         self._error = QLabel()
         self._error.setWordWrap(True)
         self._error.setStyleSheet("color: #d93025;")
@@ -188,6 +236,60 @@ class _GenerateDialog(QDialog):
             entries.append(SubjectEntry(match.group(1), match.group(2)))
         return tuple(entries)
 
+    def add_custom_row(self) -> None:
+        row = self._custom.rowCount()
+        self._custom.insertRow(row)
+        self._custom.setItem(row, 0, QTableWidgetItem(""))
+        self._custom.setItem(row, 1, QTableWidgetItem(""))
+        encoding = QComboBox()
+        for option in ValueEncoding:
+            encoding.addItem(option.value, option)
+        self._custom.setCellWidget(row, 2, encoding)
+        critical = QTableWidgetItem()
+        critical.setFlags(Qt.ItemFlag.ItemIsUserCheckable | Qt.ItemFlag.ItemIsEnabled)
+        critical.setCheckState(Qt.CheckState.Unchecked)
+        self._custom.setItem(row, 3, critical)
+
+    def _remove_custom_row(self) -> None:
+        row = self._custom.currentRow()
+        if row >= 0:
+            self._custom.removeRow(row)
+
+    def _custom_extensions(self) -> tuple[CustomExtension, ...]:
+        result = []
+        for row in range(self._custom.rowCount()):
+            oid_item, value_item = self._custom.item(row, 0), self._custom.item(row, 1)
+            critical_item = self._custom.item(row, 3)
+            combo = self._custom.cellWidget(row, 2)
+            assert oid_item is not None and value_item is not None and critical_item is not None
+            assert isinstance(combo, QComboBox)
+            oid, text = oid_item.text().strip(), value_item.text()
+            if not oid and not text.strip():
+                continue  # riga vuota
+            if _OID_ONLY.match(oid) is None:
+                raise ValueError(f"Estensioni personalizzate, riga {row + 1}: l'OID non è valido.")
+            encoding = combo.currentData()
+            assert isinstance(encoding, ValueEncoding)
+            try:
+                value = encode_extension_value(encoding, text)
+            except CerToolError as exc:
+                raise ValueError(f"Estensioni personalizzate, riga {row + 1}: {exc}") from exc
+            result.append(
+                CustomExtension(oid, value, critical_item.checkState() == Qt.CheckState.Checked)
+            )
+        return tuple(result)
+
+    def _csr_attributes(self) -> tuple[CustomAttribute, ...]:
+        result = []
+        for number, raw in enumerate(self._attributes.toPlainText().splitlines(), start=1):
+            if not raw.strip():
+                continue
+            match = _OID_LINE.match(raw)
+            if match is None:
+                raise ValueError(f"Attributi della CSR, riga {number}: usa il formato OID=valore.")
+            result.append(CustomAttribute(match.group(1), match.group(2)))
+        return tuple(result)
+
     def _extended_usages(self) -> tuple[str, ...]:
         oids = [
             str(self._eku.item(i).data(Qt.ItemDataRole.UserRole))
@@ -213,6 +315,9 @@ class _GenerateDialog(QDialog):
             key_usage_critical=self._critical.isChecked(),
             extended_key_usages=self._extended_usages(),
             signature_hash=digest,
+            certificate_policies=tuple(self._policies.toPlainText().split()),
+            custom_extensions=self._custom_extensions(),
+            attributes=self._csr_attributes(),
         )
         return _Form(algorithm, request)
 

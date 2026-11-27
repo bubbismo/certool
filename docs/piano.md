@@ -17,7 +17,7 @@ Decisioni: Python 3.12, venv + pip, PySide6-Essentials, PyInstaller `--onefile`.
 | 9b | P12: creazione da chiave privata, certificato e catena | fatta |
 | 10a | CSR: lettura e visualizzazione di una CSR esistente | fatta |
 | 10b | CSR: generazione di chiave (RSA, EC) e CSR con soggetto, SAN, key usage ed EKU | fatta |
-| 10c | CSR: estensioni personalizzate (OID + valore grezzo) e campi dei profili | |
+| 10c | CSR: estensioni personalizzate (OID + valore), attributi della CSR, certificate policies | fatta |
 | 11 | Lettore completo: core (QCStatements, ETSI, CRL, AIA) | |
 | 12 | Lettore completo: UI (albero e testo) | |
 | 13 | Rifinitura | |

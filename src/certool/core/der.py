@@ -74,3 +74,14 @@ def decode_oid(value: bytes) -> str:
             parts.append(number)
             number = 0
     return ".".join(str(p) for p in parts)
+
+
+def encode_tlv(tag: int, value: bytes) -> bytes:
+    """Un TLV DER con la lunghezza nella forma più corta."""
+    length = len(value)
+    if length < 0x80:
+        header = bytes([tag, length])
+    else:
+        size = length.to_bytes((length.bit_length() + 7) // 8, "big")
+        header = bytes([tag, 0x80 | len(size)]) + size
+    return header + value
