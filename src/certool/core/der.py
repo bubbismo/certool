@@ -64,16 +64,18 @@ def children(tlv: Tlv, *, any_constructed: bool = False) -> list[Tlv] | None:
 
 def decode_oid(value: bytes) -> str:
     """Contenuto di un OBJECT IDENTIFIER in forma puntata, es. 1.2.840.113549."""
-    if not value:
-        return ""
-    parts = [value[0] // 40, value[0] % 40]
+    subidentifiers: list[int] = []
     number = 0
-    for byte in value[1:]:
+    for byte in value:
         number = (number << 7) | (byte & 0x7F)
         if not byte & 0x80:
-            parts.append(number)
+            subidentifiers.append(number)
             number = 0
-    return ".".join(str(p) for p in parts)
+    if not subidentifiers:
+        return ""
+    first = subidentifiers[0]  # codifica i primi due archi: 40 * arco1 + arco2 (arco1 <= 2)
+    arc1 = min(first // 40, 2)
+    return ".".join(str(p) for p in [arc1, first - 40 * arc1, *subidentifiers[1:]])
 
 
 def encode_tlv(tag: int, value: bytes) -> bytes:
@@ -85,3 +87,30 @@ def encode_tlv(tag: int, value: bytes) -> bytes:
         size = length.to_bytes((length.bit_length() + 7) // 8, "big")
         header = bytes([tag, 0x80 | len(size)]) + size
     return header + value
+
+
+def parse_all(data: bytes) -> list[Tlv] | None:
+    """Tutti i TLV consecutivi in `data`, oppure None se non sono ben formati."""
+    items: list[Tlv] = []
+    offset = 0
+    while offset < len(data):
+        result = _read_tlv(data, offset)
+        if result is None:
+            return None
+        items.append(result[0])
+        offset = result[1]
+    return items
+
+
+def encode_oid(dotted: str) -> bytes:
+    """Un OBJECT IDENTIFIER DER completo (tag, lunghezza e contenuto) da forma puntata."""
+    arcs = [int(a) for a in dotted.split(".")]
+    content = bytearray()
+    for arc in [arcs[0] * 40 + arcs[1], *arcs[2:]]:
+        chunk = [arc & 0x7F]
+        arc >>= 7
+        while arc:
+            chunk.append(0x80 | (arc & 0x7F))
+            arc >>= 7
+        content.extend(reversed(chunk))
+    return encode_tlv(TAG_OID, bytes(content))

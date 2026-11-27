@@ -22,6 +22,27 @@ class KeyInfo:
 
 
 @dataclass(frozen=True)
+class DetailNode:
+    """Un nodo di un albero di dettagli: etichetta, valore e sotto-nodi."""
+
+    label: str
+    value: str = ""
+    children: tuple["DetailNode", ...] = ()
+
+    def text(self) -> str:
+        return f"{self.label}: {self.value}" if self.value else self.label
+
+
+def flatten_nodes(nodes: tuple[DetailNode, ...], indent: int = 0) -> list[str]:
+    """Appiattisce un albero in righe di testo, con due spazi per livello."""
+    lines: list[str] = []
+    for node in nodes:
+        lines.append("  " * indent + node.text())
+        lines.extend(flatten_nodes(node.children, indent + 1))
+    return lines
+
+
+@dataclass(frozen=True)
 class ExtensionInfo:
     """Un'estensione X.509 già resa in forma leggibile."""
 
@@ -29,7 +50,10 @@ class ExtensionInfo:
     name: str
     critical: bool
     values: tuple[str, ...]  # una riga per valore; per estensioni non decodificate, l'hex DER
-    decoded: bool = True  # False se mostrata solo in forma grezza
+    decoded: bool = (
+        True  # False se la struttura non è nota: contenuto decodificato in modo generico
+    )
+    nodes: tuple[DetailNode, ...] = ()  # stessa informazione di `values`, ad albero
 
 
 @dataclass(frozen=True)

@@ -95,7 +95,10 @@ def test_estensione_personalizzata_nella_csr(key: ec.EllipticCurvePrivateKey) ->
     info = describe_csr(csr)
     assert info.extensions[0].oid == CUSTOM_OID
     assert not info.extensions[0].decoded  # estensione non decodificata: dato grezzo
-    assert info.extensions[0].values == (_hex(value),)
+    assert info.extensions[0].values == (
+        "UTF8String: 'profilo-x'",
+        f"DER (esadecimale): {_hex(value)}",
+    )
     assert info.signature_valid
 
 

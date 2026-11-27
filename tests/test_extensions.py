@@ -137,15 +137,15 @@ def test_identificatori_di_chiave(by_name, full_cert: x509.Certificate) -> None:
 
 def test_estensione_sconosciuta_in_forma_grezza(by_name) -> None:  # type: ignore[no-untyped-def]
     ext = by_name["1.2.3.4.5.6"]
-    assert not ext.decoded
-    assert ext.values == ("04:01:FF",)
+    assert not ext.decoded  # struttura sconosciuta: decodifica generica + DER esadecimale
+    assert ext.values == ("OCTET STRING: FF", "DER (esadecimale): 04:01:FF")
 
 
-def test_estensione_nota_ma_non_gestita_ha_hex(by_name) -> None:  # type: ignore[no-untyped-def]
+def test_inhibit_any_policy_decodificata(by_name) -> None:  # type: ignore[no-untyped-def]
     ext = by_name["inhibitAnyPolicy"]
-    assert not ext.decoded
+    assert ext.decoded
     assert ext.critical
-    assert ext.values == ("02:01:03",)
+    assert ext.values == ("AnyPolicy vietata dopo: 3 certificati",)
 
 
 def test_certificato_senza_estensioni(self_signed_cert: x509.Certificate) -> None:

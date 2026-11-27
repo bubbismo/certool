@@ -112,7 +112,7 @@ class CertDetailView(QScrollArea):
         for ext in extensions:
             title = ext.name + (" [critica]" if ext.critical else "")
             if not ext.decoded:
-                title += " [dato grezzo]"
+                title += " [sconosciuta]"
             self.add_row(title, "\n".join(ext.values))
 
     def add_section(self, title: str) -> None:

@@ -1,0 +1,171 @@
+"""Albero completo dei campi di un certificato, senza nasconderne nessuno.
+
+Pensato per la vista ad albero e per quella testuale: la seconda è l'appiattimento
+della prima (vedi `flatten_nodes`).
+"""
+
+from cryptography import x509
+from cryptography.hazmat.primitives import hashes, serialization
+from cryptography.hazmat.primitives.asymmetric import dsa, ec, ed448, ed25519, rsa
+
+from certool.core import der
+from certool.core.certificate import describe_key
+from certool.core.extensions import describe_extensions
+from certool.core.models import DetailNode
+from certool.core.oids import oid_text
+
+_UNIQUE_ID_ISSUER = 0x81  # [1] IMPLICIT BIT STRING nel TBSCertificate
+_UNIQUE_ID_SUBJECT = 0x82  # [2] IMPLICIT BIT STRING
+
+
+def hex_full(data: bytes) -> str:
+    """Esadecimale con i due punti, senza troncare."""
+    return ":".join(f"{b:02X}" for b in data)
+
+
+def _date(value: object) -> str:
+    return value.strftime("%d/%m/%Y %H:%M:%S UTC")  # type: ignore[attr-defined, no-any-return]
+
+
+def _name_node(label: str, name: x509.Name) -> DetailNode:
+    children = tuple(DetailNode(oid_text(attr.oid.dotted_string), str(attr.value)) for attr in name)
+    return DetailNode(label, name.rfc4514_string(), children)
+
+
+def _int_hex(number: int) -> str:
+    return hex_full(number.to_bytes(max(1, (number.bit_length() + 7) // 8), "big"))
+
+
+def _public_key_node(cert: x509.Certificate) -> DetailNode:
+    key = cert.public_key()
+    info = describe_key(key)
+    algorithm = {
+        "RSA": "rsaEncryption (1.2.840.113549.1.1.1)",
+        "EC": "id-ecPublicKey (1.2.840.10045.2.1)",
+        "DSA": "id-dsa (1.2.840.10040.4.1)",
+        "Ed25519": "Ed25519 (1.3.101.112)",
+        "Ed448": "Ed448 (1.3.101.113)",
+    }.get(info.algorithm, info.algorithm)
+    children = [DetailNode("Algoritmo", algorithm)]
+    if info.size_bits:
+        children.append(DetailNode("Dimensione", f"{info.size_bits} bit"))
+    if isinstance(key, rsa.RSAPublicKey):
+        numbers = key.public_numbers()
+        children.append(DetailNode("Esponente pubblico", f"{numbers.e} (0x{numbers.e:X})"))
+        children.append(DetailNode("Modulo", _int_hex(numbers.n)))
+    elif isinstance(key, ec.EllipticCurvePublicKey):
+        curve = key.curve
+        children.append(DetailNode("Curva", curve.name))
+        point = key.public_bytes(
+            serialization.Encoding.X962, serialization.PublicFormat.UncompressedPoint
+        )
+        children.append(DetailNode("Punto pubblico (non compresso)", hex_full(point)))
+    elif isinstance(key, dsa.DSAPublicKey):
+        params = key.parameters().parameter_numbers()
+        values = key.public_numbers()
+        children += [
+            DetailNode("P", _int_hex(params.p)),
+            DetailNode("Q", _int_hex(params.q)),
+            DetailNode("G", _int_hex(params.g)),
+            DetailNode("Y", _int_hex(values.y)),
+        ]
+    elif isinstance(key, ed25519.Ed25519PublicKey | ed448.Ed448PublicKey):
+        raw = key.public_bytes(serialization.Encoding.Raw, serialization.PublicFormat.Raw)
+        children.append(DetailNode("Chiave pubblica", hex_full(raw)))
+    spki = key.public_bytes(
+        serialization.Encoding.DER, serialization.PublicFormat.SubjectPublicKeyInfo
+    )
+    digest = hashes.Hash(hashes.SHA256())
+    digest.update(spki)
+    children.append(
+        DetailNode(
+            "Impronta SHA-256 della chiave (SubjectPublicKeyInfo)", hex_full(digest.finalize())
+        )
+    )
+    return DetailNode("Chiave pubblica del soggetto", "", tuple(children))
+
+
+def _signature_node(cert: x509.Certificate) -> list[DetailNode]:
+    oid = cert.signature_algorithm_oid
+    algorithm = oid_text(oid.dotted_string)
+    hash_algorithm = cert.signature_hash_algorithm
+    children = []
+    if hash_algorithm is not None:
+        children.append(DetailNode("Hash", hash_algorithm.name))
+    return [
+        DetailNode("Algoritmo di firma", algorithm, tuple(children)),
+        DetailNode(
+            "Valore della firma",
+            hex_full(cert.signature),
+            (DetailNode("Lunghezza", f"{len(cert.signature) * 8} bit"),),
+        ),
+    ]
+
+
+def _unique_ids(cert: x509.Certificate) -> list[DetailNode]:
+    """Identificativi univoci di emittente e soggetto (rari, v2/v3), letti dal DER."""
+    root = der.parse_single(cert.tbs_certificate_bytes)
+    kids = der.children(root) if root else None
+    nodes = []
+    for tlv in kids or []:
+        if tlv.tag in (_UNIQUE_ID_ISSUER, _UNIQUE_ID_SUBJECT) and tlv.value:
+            who = "dell'emittente" if tlv.tag == _UNIQUE_ID_ISSUER else "del soggetto"
+            nodes.append(DetailNode(f"Identificativo univoco {who}", hex_full(tlv.value[1:])))
+    return nodes
+
+
+def _extensions_node(cert: x509.Certificate) -> DetailNode | None:
+    extensions = describe_extensions(cert)
+    if not extensions:
+        return None
+    nodes = []
+    for ext in extensions:
+        title = ext.name + (" [critica]" if ext.critical else "")
+        if not ext.decoded:
+            title += " [sconosciuta]"
+        children = (DetailNode("OID", ext.oid), *ext.nodes)
+        nodes.append(DetailNode(title, "", children))
+    return DetailNode(f"Estensioni ({len(nodes)})", "", tuple(nodes))
+
+
+def _fingerprints(cert: x509.Certificate) -> DetailNode:
+    return DetailNode(
+        "Impronte del certificato",
+        "",
+        (
+            DetailNode("SHA-1", hex_full(cert.fingerprint(hashes.SHA1()))),  # noqa: S303
+            DetailNode("SHA-256", hex_full(cert.fingerprint(hashes.SHA256()))),
+            DetailNode("SHA-512", hex_full(cert.fingerprint(hashes.SHA512()))),
+        ),
+    )
+
+
+def certificate_tree(cert: x509.Certificate) -> tuple[DetailNode, ...]:
+    """Tutti i campi del certificato, nell'ordine della struttura X.509."""
+    nodes = [
+        DetailNode("Versione", f"{cert.version.value + 1} ({cert.version.name})"),
+        DetailNode(
+            "Numero di serie",
+            f"{cert.serial_number:X}",
+            (DetailNode("Decimale", str(cert.serial_number)),),
+        ),
+        *_signature_node(cert)[:1],
+        _name_node("Emittente", cert.issuer),
+        DetailNode(
+            "Validità",
+            "",
+            (
+                DetailNode("Non prima del", _date(cert.not_valid_before_utc)),
+                DetailNode("Non dopo il", _date(cert.not_valid_after_utc)),
+            ),
+        ),
+        _name_node("Soggetto", cert.subject),
+        _public_key_node(cert),
+        *_unique_ids(cert),
+    ]
+    extensions = _extensions_node(cert)
+    if extensions is not None:
+        nodes.append(extensions)
+    nodes.append(_signature_node(cert)[1])
+    nodes.append(_fingerprints(cert))
+    return tuple(nodes)

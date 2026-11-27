@@ -4,9 +4,10 @@ from collections.abc import Callable
 
 from cryptography import x509
 
-from certool.core.models import ExtensionInfo
-
-_UNKNOWN = "Unknown OID"
+from certool.core.asn1_dump import dump_der
+from certool.core.models import DetailNode, ExtensionInfo, flatten_nodes
+from certool.core.oids import oid_name, oid_text
+from certool.core.qcstatements import OID_QC_STATEMENTS, decode_qc_statements
 
 _KEY_USAGE_FLAGS = (
     ("digital_signature", "Digital Signature"),
@@ -25,8 +26,7 @@ def hex_bytes(data: bytes) -> str:
 
 def oid_label(oid: x509.ObjectIdentifier) -> str:
     """Nome noto dell'OID seguito dal valore puntato, oppure solo il valore."""
-    name = oid._name
-    return oid.dotted_string if name == _UNKNOWN else f"{name} ({oid.dotted_string})"
+    return oid_text(oid.dotted_string)
 
 
 def format_general_name(name: x509.GeneralName) -> str:
@@ -75,7 +75,7 @@ def _aki(ext: x509.AuthorityKeyIdentifier) -> list[str]:
     return lines
 
 
-# Estensioni gestite; le altre restano in forma grezza (vedi _raw_lines).
+# Estensioni "a righe": un elenco semplice di valori
 _DECODERS: dict[type, Callable[..., list[str]]] = {
     x509.KeyUsage: _key_usage,
     x509.ExtendedKeyUsage: lambda e: [oid_label(o) for o in e],
@@ -87,13 +87,158 @@ _DECODERS: dict[type, Callable[..., list[str]]] = {
 }
 
 
-def _raw_lines(value: x509.ExtensionType) -> list[str]:
+# --- estensioni ad albero ---
+
+_REASON_NAMES = {
+    "unspecified": "non specificato",
+    "key_compromise": "compromissione della chiave",
+    "ca_compromise": "compromissione della CA",
+    "affiliation_changed": "cambio di affiliazione",
+    "superseded": "sostituito",
+    "cessation_of_operation": "cessazione dell'attività",
+    "certificate_hold": "sospensione",
+    "privilege_withdrawn": "privilegio revocato",
+    "aa_compromise": "compromissione della AA",
+    "remove_from_crl": "rimosso dalla CRL",
+}
+
+
+def _general_names(label: str, names: object) -> DetailNode:
+    items = tuple(DetailNode(format_general_name(n)) for n in names)  # type: ignore[attr-defined]
+    return DetailNode(label, "", items)
+
+
+def _policy_qualifier(qualifier: object) -> DetailNode:
+    if isinstance(qualifier, str):
+        return DetailNode("CPS", qualifier)
+    assert isinstance(qualifier, x509.UserNotice)
+    children = []
+    if qualifier.notice_reference is not None:
+        ref = qualifier.notice_reference
+        numbers = ", ".join(str(n) for n in ref.notice_numbers)
+        children.append(DetailNode("Riferimento", f"{ref.organization} [{numbers}]"))
+    if qualifier.explicit_text is not None:
+        children.append(DetailNode("Testo", qualifier.explicit_text))
+    return DetailNode("User Notice", "", tuple(children))
+
+
+def _policies(ext: x509.CertificatePolicies) -> list[DetailNode]:
+    return [
+        DetailNode(
+            "Policy",
+            oid_label(info.policy_identifier),
+            tuple(_policy_qualifier(q) for q in info.policy_qualifiers or ()),
+        )
+        for info in ext
+    ]
+
+
+def _distribution_points(ext: x509.CRLDistributionPoints | x509.FreshestCRL) -> list[DetailNode]:
+    nodes = []
+    for number, point in enumerate(ext, start=1):
+        children = []
+        if point.full_name:
+            children.append(_general_names("Nome completo", point.full_name))
+        if point.relative_name is not None:
+            children.append(DetailNode("Nome relativo", point.relative_name.rfc4514_string()))
+        if point.reasons:
+            reasons = ", ".join(sorted(_REASON_NAMES.get(r.name, r.name) for r in point.reasons))
+            children.append(DetailNode("Motivi coperti", reasons))
+        if point.crl_issuer:
+            children.append(_general_names("Emittente della CRL", point.crl_issuer))
+        nodes.append(DetailNode(f"Punto di distribuzione {number}", "", tuple(children)))
+    return nodes
+
+
+def _access(
+    ext: x509.AuthorityInformationAccess | x509.SubjectInformationAccess,
+) -> list[DetailNode]:
+    return [
+        DetailNode(oid_label(d.access_method), format_general_name(d.access_location)) for d in ext
+    ]
+
+
+def _name_constraints(ext: x509.NameConstraints) -> list[DetailNode]:
+    nodes = []
+    if ext.permitted_subtrees:
+        nodes.append(_general_names("Sottoalberi ammessi", ext.permitted_subtrees))
+    if ext.excluded_subtrees:
+        nodes.append(_general_names("Sottoalberi esclusi", ext.excluded_subtrees))
+    return nodes
+
+
+def _policy_constraints(ext: x509.PolicyConstraints) -> list[DetailNode]:
+    nodes = []
+    if ext.require_explicit_policy is not None:
+        text = f"{ext.require_explicit_policy} certificati"
+        nodes.append(DetailNode("Policy esplicita richiesta dopo", text))
+    if ext.inhibit_policy_mapping is not None:
+        text = f"{ext.inhibit_policy_mapping} certificati"
+        nodes.append(DetailNode("Mappatura delle policy vietata dopo", text))
+    return nodes
+
+
+def _scts(ext: x509.PrecertificateSignedCertificateTimestamps) -> list[DetailNode]:
+    return [
+        DetailNode(
+            "SCT",
+            f"{sct.timestamp:%d/%m/%Y %H:%M:%S} UTC, log {hex_bytes(sct.log_id)[:47]}…",
+        )
+        for sct in ext
+    ]
+
+
+_NODE_DECODERS: dict[type, Callable[..., list[DetailNode]]] = {
+    x509.CertificatePolicies: _policies,
+    x509.CRLDistributionPoints: _distribution_points,
+    x509.FreshestCRL: _distribution_points,
+    x509.AuthorityInformationAccess: _access,
+    x509.SubjectInformationAccess: _access,
+    x509.NameConstraints: _name_constraints,
+    x509.PolicyConstraints: _policy_constraints,
+    x509.InhibitAnyPolicy: lambda e: [
+        DetailNode("AnyPolicy vietata dopo", f"{e.skip_certs} certificati")
+    ],
+    x509.TLSFeature: lambda e: [DetailNode(f.name) for f in e],
+    x509.OCSPNoCheck: lambda _: [DetailNode("Presente (il controllo OCSP non è richiesto)")],
+    x509.PrecertPoison: lambda _: [DetailNode("Presente (precertificato)")],
+    x509.PrecertificateSignedCertificateTimestamps: _scts,
+}
+
+
+def _raw_der(value: x509.ExtensionType) -> bytes | None:
     if isinstance(value, x509.UnrecognizedExtension):
-        return [hex_bytes(value.value)]
+        return value.value
     try:
-        return [hex_bytes(value.public_bytes())]
-    except Exception:  # noqa: BLE001 - qualunque errore della libreria: mostriamo solo l'OID
-        return ["(contenuto non visualizzabile)"]
+        return value.public_bytes()
+    except Exception:  # noqa: BLE001 - qualunque errore della libreria
+        return None
+
+
+def _generic_nodes(raw: bytes | None) -> tuple[DetailNode, ...]:
+    """Decodifica generica di un'estensione non riconosciuta, più il DER esadecimale."""
+    if raw is None:
+        return (DetailNode("(contenuto non visualizzabile)"),)
+    return (*dump_der(raw), DetailNode("DER (esadecimale)", hex_bytes(raw)))
+
+
+def _decode_extension(
+    ext: x509.Extension[x509.ExtensionType],
+) -> tuple[bool, tuple[DetailNode, ...]]:
+    """(riconosciuta, nodi) per un'estensione."""
+    value = ext.value
+    decoder = _DECODERS.get(type(value))
+    if decoder is not None:
+        return True, tuple(DetailNode(line) for line in decoder(value))
+    node_decoder = _NODE_DECODERS.get(type(value))
+    if node_decoder is not None:
+        return True, tuple(node_decoder(value))
+    is_qc = ext.oid.dotted_string == OID_QC_STATEMENTS
+    if is_qc and isinstance(value, x509.UnrecognizedExtension):
+        qc = decode_qc_statements(value.value)
+        if qc is not None:
+            return True, qc
+    return False, _generic_nodes(_raw_der(value))
 
 
 def describe_extensions(cert: x509.Certificate) -> tuple[ExtensionInfo, ...]:
@@ -103,17 +248,16 @@ def describe_extensions(cert: x509.Certificate) -> tuple[ExtensionInfo, ...]:
 def describe_extension_list(extensions: x509.Extensions) -> tuple[ExtensionInfo, ...]:
     result = []
     for ext in extensions:
-        decoder = _DECODERS.get(type(ext.value))
-        decoded = decoder is not None
-        values = decoder(ext.value) if decoder else _raw_lines(ext.value)
-        name = ext.oid._name
+        recognized, nodes = _decode_extension(ext)
+        dotted = ext.oid.dotted_string
         result.append(
             ExtensionInfo(
-                oid=ext.oid.dotted_string,
-                name=ext.oid.dotted_string if name == _UNKNOWN else name,
+                oid=dotted,
+                name=oid_name(dotted) or dotted,
                 critical=ext.critical,
-                values=tuple(values),
-                decoded=decoded,
+                values=tuple(flatten_nodes(nodes)),
+                decoded=recognized,
+                nodes=nodes,
             )
         )
     return tuple(result)
