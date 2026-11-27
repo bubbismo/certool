@@ -6,7 +6,7 @@ Decisioni: Python 3.12, venv + pip, PySide6-Essentials, PyInstaller `--onefile`.
 |---|---|---|
 | 0 | Scheletro (livelli, finestra, tema, test, lint) | fatta |
 | 1 | Build exe PyInstaller | fatta (da provare su altro PC) |
-| 2 | Core: lettura PEM/DER/CRT/CER | |
+| 2 | Core: lettura PEM/DER/CRT/CER | fatta |
 | 3 | Core: lettura P12 (anche vecchi) e catena | |
 | 4 | UI: apri e ispeziona | |
 | 5 | Estensioni standard | |
