@@ -9,6 +9,7 @@ from certool.core.errors import (
 )
 from certool.core.export import UnsupportedFormatError
 from certool.infrastructure.files import FileAccessError
+from certool.services.pkcs12_edit import Pkcs12VerificationError
 
 __all__ = [
     "CerToolError",
@@ -17,5 +18,6 @@ __all__ = [
     "FormatNotRecognizedError",
     "Pkcs12PasswordError",
     "Pkcs12PasswordRequiredError",
+    "Pkcs12VerificationError",
     "UnsupportedFormatError",
 ]

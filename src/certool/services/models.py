@@ -12,6 +12,8 @@ from certool.core.models import (
     LinkStatus,
     NameAttribute,
 )
+from certool.core.pkcs12 import Pkcs12Profile
+from certool.core.pkcs12_info import Pkcs12Protection
 
 __all__ = [
     "CertInfo",
@@ -24,4 +26,6 @@ __all__ = [
     "LinkStatus",
     "NameAttribute",
     "OutputFormat",
+    "Pkcs12Profile",
+    "Pkcs12Protection",
 ]

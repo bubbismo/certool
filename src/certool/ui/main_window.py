@@ -22,6 +22,7 @@ from certool.services.models import LinkStatus
 from certool.ui.cert_detail_view import CertDetailView, expiry_color
 from certool.ui.convert_flow import run_convert
 from certool.ui.extract_flow import run_extract
+from certool.ui.p12_flow import protection_text, run_rewrite
 from certool.ui.password_dialog import ask_password
 from certool.ui.theme import apply_theme
 
@@ -85,6 +86,10 @@ class MainWindow(QMainWindow):
             self._extract_actions[item] = action
         tools_menu = self.menuBar().addMenu("Strumenti")
         tools_menu.addAction("Converti formato (PEM / DER / Base64)...", self._convert)
+        self._rewrite_action = tools_menu.addAction(
+            "P12: cambia password o ricifra...", self._rewrite
+        )
+        self._rewrite_action.setEnabled(False)
         file_menu.addSeparator()
         file_menu.addAction("Esci", self.close)
 
@@ -157,6 +162,7 @@ class MainWindow(QMainWindow):
                 parts.append("Chiave e certificato: accoppiati ✔")
             elif result.key_matches_certificate is False:
                 parts.append("Chiave e certificato: NON corrispondono ✘")
+            parts.append(protection_text(result.protection))
         if len(result.certificates) > 1:
             parts.append(
                 "Catena: completa, firme valide ✔"
@@ -169,11 +175,22 @@ class MainWindow(QMainWindow):
         available = available_items(result)
         for item, action in self._extract_actions.items():
             action.setEnabled(item in available)
+        self._rewrite_action.setEnabled(result.source_format == "P12")
         self._stack.setCurrentIndex(1)
         self._chain.setCurrentRow(0)
 
     def _convert(self) -> None:
         run_convert(self)
+
+    def _rewrite(self) -> None:
+        if self._result is None or self._source is None:
+            return
+        path, password = self._source
+        written = run_rewrite(self, path, password, self._result)
+        if written is not None and written[0].resolve() == path.resolve():
+            # Il file aperto è stato sostituito: ricarica con la nuova password
+            self._source = (path, written[1])
+            self._show_result(inspect_file(path, written[1]))
 
     def _extract(self, item: ExtractItem) -> None:
         if self._result is None or self._source is None:

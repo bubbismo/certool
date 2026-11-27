@@ -9,6 +9,7 @@ from cryptography import x509
 from certool.core.certificate import describe_certificate, describe_key, load_certificates
 from certool.core.models import CertInfo, ChainReport, ExpiryInfo, KeyInfo
 from certool.core.pkcs12 import load_pkcs12, looks_like_pkcs12
+from certool.core.pkcs12_info import Pkcs12Protection, analyze_protection
 from certool.core.verification import (
     DEFAULT_WARNING_DAYS,
     check_expiry,
@@ -34,6 +35,7 @@ class InspectionResult:
     private_key_info: KeyInfo | None = None
     key_matches_certificate: bool | None = None  # None se non c'è chiave o certificato principale
     friendly_name: str | None = None
+    protection: Pkcs12Protection | None = None  # solo P12: algoritmi di cifratura e MAC
 
 
 def inspect_file(
@@ -72,6 +74,7 @@ def inspect_bytes(
             private_key_info=describe_key(key.public_key()) if key is not None else None,
             key_matches_certificate=matches,
             friendly_name=bundle.friendly_name,
+            protection=analyze_protection(data),
         )
     certs = load_certificates(data)
     source_format = "PEM" if b"-----BEGIN" in data else "DER"

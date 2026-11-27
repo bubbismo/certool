@@ -44,9 +44,12 @@ def parse_single(data: bytes) -> Tlv | None:
     return result[0]
 
 
-def children(tlv: Tlv) -> list[Tlv] | None:
-    """I TLV contenuti in una SEQUENCE, oppure None se non lo è o è malformata."""
-    if tlv.tag != TAG_SEQUENCE:
+def children(tlv: Tlv, *, any_constructed: bool = False) -> list[Tlv] | None:
+    """I TLV contenuti in una SEQUENCE (o in qualsiasi tipo costruito, se richiesto).
+
+    None se il TLV non è del tipo giusto o se il contenuto è malformato.
+    """
+    if tlv.tag != TAG_SEQUENCE and not (any_constructed and tlv.tag & 0x20):
         return None
     items: list[Tlv] = []
     offset = 0
@@ -57,3 +60,17 @@ def children(tlv: Tlv) -> list[Tlv] | None:
         items.append(result[0])
         offset = result[1]
     return items
+
+
+def decode_oid(value: bytes) -> str:
+    """Contenuto di un OBJECT IDENTIFIER in forma puntata, es. 1.2.840.113549."""
+    if not value:
+        return ""
+    parts = [value[0] // 40, value[0] % 40]
+    number = 0
+    for byte in value[1:]:
+        number = (number << 7) | (byte & 0x7F)
+        if not byte & 0x80:
+            parts.append(number)
+            number = 0
+    return ".".join(str(p) for p in parts)

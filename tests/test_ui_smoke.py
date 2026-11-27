@@ -4,9 +4,12 @@ from pathlib import Path
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from cryptography import x509  # noqa: E402
-from cryptography.hazmat.primitives import serialization  # noqa: E402
+from cryptography.hazmat.primitives import hashes, serialization  # noqa: E402
+from cryptography.hazmat.primitives.asymmetric import rsa  # noqa: E402
+from cryptography.hazmat.primitives.serialization import pkcs12  # noqa: E402
 from PySide6.QtWidgets import QApplication, QFormLayout  # noqa: E402
 
+from certool.services.inspection import inspect_bytes  # noqa: E402
 from certool.ui.main_window import MainWindow  # noqa: E402
 
 
@@ -35,3 +38,22 @@ def test_voci_di_estrazione_dipendono_dal_file(
     window.open_path(path)
     enabled = {item.name for item, a in window._extract_actions.items() if a.isEnabled()}
     assert enabled == {"CERTIFICATE", "PUBLIC_KEY"}
+
+
+def test_p12_obsoleto_abilita_la_ricifratura_e_lo_segnala(
+    rsa_key: rsa.RSAPrivateKey, self_signed_cert: x509.Certificate
+) -> None:
+    _app = QApplication.instance() or QApplication([])
+    enc = (
+        serialization.PrivateFormat.PKCS12.encryption_builder()
+        .kdf_rounds(2048)
+        .key_cert_algorithm(pkcs12.PBES.PBESv1SHA1And3KeyTripleDESCBC)
+        .hmac_hash(hashes.SHA1())
+        .build(b"pw")
+    )
+    data = pkcs12.serialize_key_and_certificates(None, rsa_key, self_signed_cert, None, enc)
+    window = MainWindow()
+    assert not window._rewrite_action.isEnabled()
+    window._show_result(inspect_bytes(data, "v.p12", "pw"))
+    assert window._rewrite_action.isEnabled()
+    assert "OBSOLETA" in window._summary.text()
