@@ -6,4 +6,12 @@ class CerToolError(Exception):
 
 
 class FormatNotRecognizedError(CerToolError):
-    """Il contenuto non è un certificato PEM o DER riconoscibile."""
+    """Il contenuto non è in un formato riconoscibile."""
+
+
+class Pkcs12PasswordRequiredError(CerToolError):
+    """Il P12 richiede una password che non è stata fornita."""
+
+
+class Pkcs12PasswordError(CerToolError):
+    """Password errata o P12 danneggiato (non sono distinguibili)."""
