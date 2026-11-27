@@ -1,20 +1,71 @@
-from PySide6.QtCore import Qt
-from PySide6.QtGui import QAction
-from PySide6.QtWidgets import QApplication, QLabel, QMainWindow
+from pathlib import Path
 
+from PySide6.QtCore import Qt
+from PySide6.QtGui import QAction, QDragEnterEvent, QDropEvent, QKeySequence
+from PySide6.QtWidgets import (
+    QApplication,
+    QFileDialog,
+    QLabel,
+    QListWidget,
+    QMainWindow,
+    QMessageBox,
+    QSplitter,
+    QStackedWidget,
+    QVBoxLayout,
+    QWidget,
+)
+
+from certool.services.errors import CerToolError, Pkcs12PasswordError, Pkcs12PasswordRequiredError
+from certool.services.inspection import InspectionResult, inspect_file
+from certool.ui.cert_detail_view import CertDetailView
+from certool.ui.password_dialog import ask_password
 from certool.ui.theme import apply_theme
+
+FILE_FILTER = "Certificati e chiavi (*.p12 *.pfx *.pem *.crt *.cer *.der);;Tutti i file (*.*)"
 
 
 class MainWindow(QMainWindow):
     def __init__(self) -> None:
         super().__init__()
         self.setWindowTitle("CerTool")
-        self.resize(960, 640)
-        label = QLabel("Apri un certificato per iniziare")
-        label.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.setCentralWidget(label)
+        self.resize(1000, 680)
+        self.setAcceptDrops(True)
+        self._result: InspectionResult | None = None
 
-        self._dark = False
+        self._placeholder = QLabel("Apri un certificato (Ctrl+O) o trascinalo qui")
+        self._placeholder.setAlignment(Qt.AlignmentFlag.AlignCenter)
+
+        self._summary = QLabel()
+        self._summary.setWordWrap(True)
+        self._chain = QListWidget()
+        self._chain.currentRowChanged.connect(self._show_selected)
+        left = QWidget()
+        left_layout = QVBoxLayout(left)
+        left_layout.addWidget(QLabel("<b>Certificati nel file</b>"))
+        left_layout.addWidget(self._chain)
+        left_layout.addWidget(self._summary)
+        self._detail = CertDetailView()
+        splitter = QSplitter()
+        splitter.addWidget(left)
+        splitter.addWidget(self._detail)
+        splitter.setStretchFactor(1, 1)
+        splitter.setSizes([280, 720])
+
+        self._stack = QStackedWidget()
+        self._stack.addWidget(self._placeholder)
+        self._stack.addWidget(splitter)
+        self.setCentralWidget(self._stack)
+
+        self._build_menu()
+
+    def _build_menu(self) -> None:
+        open_action = QAction("Apri...", self)
+        open_action.setShortcut(QKeySequence.StandardKey.Open)
+        open_action.triggered.connect(self._choose_file)
+        file_menu = self.menuBar().addMenu("File")
+        file_menu.addAction(open_action)
+        file_menu.addAction("Esci", self.close)
+
         toggle = QAction("Tema scuro", self, checkable=True)
         toggle.toggled.connect(self._set_dark)
         self.menuBar().addMenu("Visualizza").addAction(toggle)
@@ -23,4 +74,70 @@ class MainWindow(QMainWindow):
         app = QApplication.instance()
         if isinstance(app, QApplication):
             apply_theme(app, dark)
-        self._dark = dark
+
+    # --- apertura file ---
+
+    def _choose_file(self) -> None:
+        name, _ = QFileDialog.getOpenFileName(self, "Apri file", "", FILE_FILTER)
+        if name:
+            self.open_path(Path(name))
+
+    def dragEnterEvent(self, event: QDragEnterEvent) -> None:  # noqa: N802
+        if event.mimeData().hasUrls():
+            event.acceptProposedAction()
+
+    def dropEvent(self, event: QDropEvent) -> None:  # noqa: N802
+        urls = event.mimeData().urls()
+        if urls:
+            self.open_path(Path(urls[0].toLocalFile()))
+
+    def open_path(self, path: Path) -> None:
+        password: str | None = None
+        error: str | None = None
+        while True:
+            try:
+                result = inspect_file(path, password)
+            except Pkcs12PasswordRequiredError:
+                pass
+            except Pkcs12PasswordError as exc:
+                error = str(exc)
+            except CerToolError as exc:
+                QMessageBox.warning(self, "Impossibile aprire il file", str(exc))
+                return
+            else:
+                self._show_result(result)
+                return
+            password = ask_password(self, path.name, error)
+            if password is None:
+                return
+
+    # --- visualizzazione ---
+
+    def _show_result(self, result: InspectionResult) -> None:
+        self._result = result
+        self.setWindowTitle(f"CerTool - {result.file_name}")
+        self._chain.clear()
+        for info in result.certificates:
+            cn = next((a.value for a in info.subject_attributes if a.label == "commonName"), None)
+            self._chain.addItem(cn or info.subject)
+        parts = [f"Formato: {result.source_format}"]
+        if result.source_format == "P12":
+            key = result.private_key_info
+            if key:
+                parts.append(
+                    f"Chiave privata: {key.algorithm}"
+                    + (f" {key.size_bits} bit" if key.size_bits else "")
+                )
+            else:
+                parts.append("Chiave privata: assente")
+        if result.friendly_name:
+            parts.append(f"Nome: {result.friendly_name}")
+        self._summary.setText("\n".join(parts))
+        self._stack.setCurrentIndex(1)
+        self._chain.setCurrentRow(0)
+
+    def _show_selected(self, row: int) -> None:
+        if self._result is None or not 0 <= row < len(self._result.certificates):
+            self._detail.clear()
+            return
+        self._detail.show_certificate(self._result.certificates[row])

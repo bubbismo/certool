@@ -29,3 +29,8 @@ def test_services_non_importa_gui() -> None:
 
 def test_fixture_certificato(self_signed_cert) -> None:  # type: ignore[no-untyped-def]
     assert self_signed_cert.subject == self_signed_cert.issuer
+
+
+def test_ui_parla_solo_con_i_servizi() -> None:
+    for name in _imports("ui"):
+        assert not name.startswith(("certool.core", "certool.infrastructure", "cryptography"))

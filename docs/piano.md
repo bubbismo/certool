@@ -8,7 +8,7 @@ Decisioni: Python 3.12, venv + pip, PySide6-Essentials, PyInstaller `--onefile`.
 | 1 | Build exe PyInstaller | fatta (da provare su altro PC) |
 | 2 | Core: lettura PEM/DER/CRT/CER | fatta |
 | 3 | Core: lettura P12 (anche vecchi) e catena | fatta |
-| 4 | UI: apri e ispeziona | |
+| 4 | UI: apri e ispeziona | fatta |
 | 5 | Estensioni standard | |
 | 6 | Verifiche (scadenza, accoppiamento, catena) | |
 | 7 | Estrazione | |
