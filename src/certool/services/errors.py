@@ -1,5 +1,6 @@
 """Eccezioni esposte all'interfaccia (ri-esportate dal core)."""
 
+from certool.core.conversion import ConversionError
 from certool.core.errors import (
     CerToolError,
     FormatNotRecognizedError,
@@ -11,6 +12,7 @@ from certool.infrastructure.files import FileAccessError
 
 __all__ = [
     "CerToolError",
+    "ConversionError",
     "FileAccessError",
     "FormatNotRecognizedError",
     "Pkcs12PasswordError",

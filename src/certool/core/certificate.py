@@ -1,4 +1,6 @@
-"""Lettura e descrizione di certificati X.509 in formato PEM o DER."""
+"""Lettura e descrizione di certificati X.509 in formato PEM, DER o Base64."""
+
+import base64
 
 from cryptography import x509
 from cryptography.hazmat.primitives import hashes
@@ -19,8 +21,16 @@ def load_certificates(data: bytes) -> list[x509.Certificate]:
         return _load_pem(data)
     try:
         return [x509.load_der_x509_certificate(data)]
-    except ValueError as exc:
-        raise FormatNotRecognizedError("Il file non è un certificato PEM o DER valido.") from exc
+    except ValueError:
+        pass
+    try:  # Base64 senza intestazioni
+        return [
+            x509.load_der_x509_certificate(base64.b64decode(b"".join(data.split()), validate=True))
+        ]
+    except ValueError as exc:  # include binascii.Error
+        raise FormatNotRecognizedError(
+            "Il file non è un certificato PEM, DER o Base64 valido."
+        ) from exc
 
 
 def _load_pem(data: bytes) -> list[x509.Certificate]:

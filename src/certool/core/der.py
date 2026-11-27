@@ -1,0 +1,59 @@
+"""Lettore DER minimale: serve a riconoscere la struttura di un oggetto, non a decodificarlo."""
+
+from dataclasses import dataclass
+
+TAG_INTEGER = 0x02
+TAG_BIT_STRING = 0x03
+TAG_OCTET_STRING = 0x04
+TAG_OID = 0x06
+TAG_SEQUENCE = 0x30
+
+
+@dataclass(frozen=True)
+class Tlv:
+    tag: int
+    value: bytes
+
+
+def _read_tlv(data: bytes, offset: int) -> tuple[Tlv, int] | None:
+    """Legge un TLV a `offset`. Restituisce (tlv, offset successivo) o None se malformato."""
+    if offset + 2 > len(data):
+        return None
+    tag = data[offset]
+    if tag & 0x1F == 0x1F:  # tag a più byte: non gestito
+        return None
+    length = data[offset + 1]
+    pos = offset + 2
+    if length & 0x80:
+        count = length & 0x7F
+        if count == 0 or count > 4 or pos + count > len(data):
+            return None
+        length = int.from_bytes(data[pos : pos + count], "big")
+        pos += count
+    end = pos + length
+    if end > len(data):
+        return None
+    return Tlv(tag, data[pos:end]), end
+
+
+def parse_single(data: bytes) -> Tlv | None:
+    """Il TLV che occupa esattamente tutti i byte, oppure None."""
+    result = _read_tlv(data, 0)
+    if result is None or result[1] != len(data):
+        return None
+    return result[0]
+
+
+def children(tlv: Tlv) -> list[Tlv] | None:
+    """I TLV contenuti in una SEQUENCE, oppure None se non lo è o è malformata."""
+    if tlv.tag != TAG_SEQUENCE:
+        return None
+    items: list[Tlv] = []
+    offset = 0
+    while offset < len(tlv.value):
+        result = _read_tlv(tlv.value, offset)
+        if result is None:
+            return None
+        items.append(result[0])
+        offset = result[1]
+    return items

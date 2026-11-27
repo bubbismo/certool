@@ -20,6 +20,7 @@ from certool.services.extraction import ExtractItem, available_items
 from certool.services.inspection import InspectionResult, inspect_file
 from certool.services.models import LinkStatus
 from certool.ui.cert_detail_view import CertDetailView, expiry_color
+from certool.ui.convert_flow import run_convert
 from certool.ui.extract_flow import run_extract
 from certool.ui.password_dialog import ask_password
 from certool.ui.theme import apply_theme
@@ -82,6 +83,8 @@ class MainWindow(QMainWindow):
             action.setEnabled(False)
             action.triggered.connect(lambda _=False, i=item: self._extract(i))
             self._extract_actions[item] = action
+        tools_menu = self.menuBar().addMenu("Strumenti")
+        tools_menu.addAction("Converti formato (PEM / DER / Base64)...", self._convert)
         file_menu.addSeparator()
         file_menu.addAction("Esci", self.close)
 
@@ -168,6 +171,9 @@ class MainWindow(QMainWindow):
             action.setEnabled(item in available)
         self._stack.setCurrentIndex(1)
         self._chain.setCurrentRow(0)
+
+    def _convert(self) -> None:
+        run_convert(self)
 
     def _extract(self, item: ExtractItem) -> None:
         if self._result is None or self._source is None:
