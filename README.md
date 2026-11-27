@@ -22,7 +22,7 @@ python -m venv .venv
 
 ## Build
 
-```powershell
+.scriptsbuild.ps1
 .\scriptsuild.ps1
 ```
 
