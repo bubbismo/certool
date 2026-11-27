@@ -22,6 +22,7 @@ from certool.services.inspection import InspectionResult, inspect_file
 from certool.services.models import LinkStatus
 from certool.ui.cert_detail_view import CertDetailView, expiry_color
 from certool.ui.convert_flow import run_convert
+from certool.ui.csr_flow import run_generate
 from certool.ui.extract_flow import run_extract
 from certool.ui.p12_create_flow import run_create
 from certool.ui.p12_flow import protection_text, run_rewrite
@@ -92,6 +93,7 @@ class MainWindow(QMainWindow):
             "P12: cambia password o ricifra...", self._rewrite
         )
         self._rewrite_action.setEnabled(False)
+        tools_menu.addAction("Genera chiave privata e CSR...", self._generate_csr)
         tools_menu.addAction("Crea P12 da chiave e certificato...", self._create_p12)
         file_menu.addSeparator()
         file_menu.addAction("Esci", self.close)
@@ -216,6 +218,16 @@ class MainWindow(QMainWindow):
 
     def _convert(self) -> None:
         run_convert(self)
+
+    def _generate_csr(self) -> None:
+        csr_path = run_generate(self)
+        if csr_path is None:
+            return
+        answer = QMessageBox.question(
+            self, "Aprire la CSR?", "Vuoi aprire la CSR per controllarla?"
+        )
+        if answer == QMessageBox.StandardButton.Yes:
+            self.open_path(csr_path)
 
     def _create_p12(self) -> None:
         created = run_create(self)

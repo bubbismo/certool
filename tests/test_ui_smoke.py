@@ -78,3 +78,37 @@ def test_apertura_csr(rsa_key: rsa.RSAPrivateKey, tmp_path: Path) -> None:
     assert "Firma: valida" in window._summary.text()
     assert window._detail._form.rowCount() >= 6  # righe base + sezione e voci delle estensioni
     assert not any(a.isEnabled() for a in window._extract_actions.values())
+
+
+def test_dialogo_csr_costruisce_la_richiesta_e_valida() -> None:
+    from certool.ui.csr_flow import _GenerateDialog
+
+    _app = QApplication.instance() or QApplication([])
+    dialog = _GenerateDialog(None)  # type: ignore[arg-type]
+    dialog._subject[-3][1].setText("Mario Rossi")  # CN
+    dialog._san.setPlainText("a.test\nEmail:m@a.test")
+    dialog._preset.setCurrentIndex(2)  # autenticazione client
+    form = dialog.form()
+    assert [e.value for e in form.request.subject if e.value] == ["Mario Rossi"]
+    assert form.request.san == ("a.test", "Email:m@a.test")
+    assert form.request.key_usages == frozenset({"digital_signature"})
+    assert form.request.extended_key_usages == ("1.3.6.1.5.5.7.3.2",)
+    dialog._validate()
+    assert dialog._error.text() == ""
+    assert dialog.result() == dialog.DialogCode.Accepted.value
+
+
+def test_dialogo_csr_segnala_errori_senza_chiudersi() -> None:
+    from certool.ui.csr_flow import _GenerateDialog
+
+    _app = QApplication.instance() or QApplication([])
+    dialog = _GenerateDialog(None)  # type: ignore[arg-type]
+    dialog._validate()  # soggetto vuoto
+    assert "almeno un campo" in dialog._error.text()
+    dialog._subject[0][1].setText("ITA")  # paese di 3 lettere
+    dialog._validate()
+    assert "2 lettere" in dialog._error.text()
+    dialog._subject[0][1].setText("IT")
+    dialog._extra_subject.setPlainText("senza uguale")
+    dialog._validate()
+    assert "OID=valore" in dialog._error.text()
