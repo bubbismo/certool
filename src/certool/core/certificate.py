@@ -5,6 +5,7 @@ from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.asymmetric import dsa, ec, ed448, ed25519, rsa
 
 from certool.core.errors import FormatNotRecognizedError
+from certool.core.extensions import describe_extensions
 from certool.core.models import CertInfo, KeyInfo, NameAttribute
 
 _PEM_MARKER = b"-----BEGIN"
@@ -83,4 +84,5 @@ def describe_certificate(cert: x509.Certificate) -> CertInfo:
         sha1=_hex(cert.fingerprint(hashes.SHA1())),  # noqa: S303 - solo impronta
         sha256=_hex(cert.fingerprint(hashes.SHA256())),
         self_signed=cert.subject == cert.issuer,
+        extensions=describe_extensions(cert),
     )

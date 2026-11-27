@@ -48,6 +48,18 @@ class CertDetailView(QScrollArea):
         ]
         for label, value in rows:
             self.add_row(label, value)
+        if info.extensions:
+            self.add_section(f"Estensioni ({len(info.extensions)})")
+        for ext in info.extensions:
+            title = ext.name + (" [critica]" if ext.critical else "")
+            if not ext.decoded:
+                title += " [dato grezzo]"
+            self.add_row(title, "\n".join(ext.values))
+
+    def add_section(self, title: str) -> None:
+        header = QLabel(f"<br><b style='font-size: 11pt'>{title}</b>")
+        self._form.addRow(header)
+        header.show()
 
     def add_row(self, label: str, value: str) -> None:
         name = QLabel(f"<b>{label}</b>")

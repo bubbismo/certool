@@ -21,6 +21,17 @@ class KeyInfo:
 
 
 @dataclass(frozen=True)
+class ExtensionInfo:
+    """Un'estensione X.509 già resa in forma leggibile."""
+
+    oid: str
+    name: str
+    critical: bool
+    values: tuple[str, ...]  # una riga per valore; per estensioni non decodificate, l'hex DER
+    decoded: bool = True  # False se mostrata solo in forma grezza
+
+
+@dataclass(frozen=True)
 class CertInfo:
     subject: str
     subject_attributes: tuple[NameAttribute, ...]
@@ -36,3 +47,4 @@ class CertInfo:
     sha1: str
     sha256: str
     self_signed: bool
+    extensions: tuple[ExtensionInfo, ...] = ()
