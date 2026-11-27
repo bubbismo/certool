@@ -1,4 +1,4 @@
-# CerTool
+﻿# CerTool
 
 App desktop (Windows) per gestire certificati e chiavi in locale. Vedi [docs/requisiti.md](docs/requisiti.md) e [docs/piano.md](docs/piano.md).
 
@@ -22,8 +22,8 @@ python -m venv .venv
 
 ## Build
 
-.scriptsbuild.ps1
-.\scriptsuild.ps1
+```powershell
+.\scripts\build.ps1
 ```
 
 Produce `dist\CerTool.exe` (circa 35 MB): eseguibile unico, da lanciare con doppio clic, senza installazione né permessi di amministratore. Non è versionato.
