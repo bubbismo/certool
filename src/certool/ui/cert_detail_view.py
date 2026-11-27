@@ -3,11 +3,34 @@
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QFormLayout, QLabel, QScrollArea, QWidget
 
-from certool.services.models import CertInfo, NameAttribute
+from certool.services.models import CertInfo, ExpiryInfo, ExpiryStatus, NameAttribute
 
 
 def _fmt_date(value: object) -> str:
     return value.strftime("%d/%m/%Y %H:%M:%S UTC")  # type: ignore[attr-defined, no-any-return]
+
+
+STATUS_COLORS = {
+    ExpiryStatus.VALID: "#1e8e3e",
+    ExpiryStatus.EXPIRING: "#e37400",
+    ExpiryStatus.EXPIRED: "#d93025",
+    ExpiryStatus.NOT_YET_VALID: "#d93025",
+}
+
+
+def expiry_text(expiry: ExpiryInfo) -> str:
+    days = expiry.days_remaining
+    if expiry.status is ExpiryStatus.NOT_YET_VALID:
+        return "Non ancora valido"
+    if expiry.status is ExpiryStatus.EXPIRED:
+        return "Scaduto da " + ("meno di un giorno" if days == -1 else f"{-days} giorni")
+    if days == 0:
+        return "Scade entro 24 ore"
+    return f"Scade tra {days} giorni" if days != 1 else "Scade tra 1 giorno"
+
+
+def expiry_color(expiry: ExpiryInfo) -> str:
+    return STATUS_COLORS[expiry.status]
 
 
 def _fmt_name(attrs: tuple[NameAttribute, ...]) -> str:
@@ -27,7 +50,9 @@ class CertDetailView(QScrollArea):
         while self._form.rowCount():
             self._form.removeRow(0)
 
-    def show_certificate(self, info: CertInfo) -> None:
+    def show_certificate(
+        self, info: CertInfo, expiry: ExpiryInfo, chain_text: str | None = None
+    ) -> None:
         self.clear()
         key = info.public_key
         key_text = key.algorithm + (f" {key.size_bits} bit" if key.size_bits else "")
@@ -48,6 +73,9 @@ class CertDetailView(QScrollArea):
         ]
         for label, value in rows:
             self.add_row(label, value)
+        self.add_row("Scadenza", expiry_text(expiry), color=expiry_color(expiry), bold=True)
+        if chain_text:
+            self.add_row("Catena", chain_text)
         if info.extensions:
             self.add_section(f"Estensioni ({len(info.extensions)})")
         for ext in info.extensions:
@@ -61,12 +89,16 @@ class CertDetailView(QScrollArea):
         self._form.addRow(header)
         header.show()
 
-    def add_row(self, label: str, value: str) -> None:
+    def add_row(
+        self, label: str, value: str, *, color: str | None = None, bold: bool = False
+    ) -> None:
         name = QLabel(f"<b>{label}</b>")
         name.setAlignment(Qt.AlignmentFlag.AlignTop)
         text = QLabel(value)
         text.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         text.setWordWrap(True)
+        if color:
+            text.setStyleSheet(f"color: {color}; font-weight: {'bold' if bold else 'normal'};")
         self._form.addRow(name, text)
         name.show()  # i widget aggiunti dopo la show() del genitore partono nascosti
         text.show()

@@ -1,7 +1,7 @@
 from pathlib import Path
 
 from PySide6.QtCore import Qt
-from PySide6.QtGui import QAction, QDragEnterEvent, QDropEvent, QKeySequence
+from PySide6.QtGui import QAction, QBrush, QColor, QDragEnterEvent, QDropEvent, QKeySequence
 from PySide6.QtWidgets import (
     QApplication,
     QFileDialog,
@@ -17,7 +17,8 @@ from PySide6.QtWidgets import (
 
 from certool.services.errors import CerToolError, Pkcs12PasswordError, Pkcs12PasswordRequiredError
 from certool.services.inspection import InspectionResult, inspect_file
-from certool.ui.cert_detail_view import CertDetailView
+from certool.services.models import LinkStatus
+from certool.ui.cert_detail_view import CertDetailView, expiry_color
 from certool.ui.password_dialog import ask_password
 from certool.ui.theme import apply_theme
 
@@ -117,9 +118,9 @@ class MainWindow(QMainWindow):
         self._result = result
         self.setWindowTitle(f"CerTool - {result.file_name}")
         self._chain.clear()
-        for info in result.certificates:
-            cn = next((a.value for a in info.subject_attributes if a.label == "commonName"), None)
-            self._chain.addItem(cn or info.subject)
+        for i in range(len(result.certificates)):
+            self._chain.addItem(self._display_name(i))
+            self._chain.item(i).setForeground(QBrush(QColor(expiry_color(result.expiry[i]))))
         parts = [f"Formato: {result.source_format}"]
         if result.source_format == "P12":
             key = result.private_key_info
@@ -130,14 +131,46 @@ class MainWindow(QMainWindow):
                 )
             else:
                 parts.append("Chiave privata: assente")
+            if result.key_matches_certificate is True:
+                parts.append("Chiave e certificato: accoppiati ✔")
+            elif result.key_matches_certificate is False:
+                parts.append("Chiave e certificato: NON corrispondono ✘")
+        if len(result.certificates) > 1:
+            parts.append(
+                "Catena: completa, firme valide ✔"
+                if result.chain.complete
+                else "Catena: incompleta o con firme non valide (vedi dettagli)"
+            )
         if result.friendly_name:
             parts.append(f"Nome: {result.friendly_name}")
         self._summary.setText("\n".join(parts))
         self._stack.setCurrentIndex(1)
         self._chain.setCurrentRow(0)
 
+    def _display_name(self, index: int) -> str:
+        assert self._result is not None
+        info = self._result.certificates[index]
+        cn = next((a.value for a in info.subject_attributes if a.label == "commonName"), None)
+        return cn or info.subject
+
+    def _chain_text(self, index: int) -> str | None:
+        """Esito della verifica della firma (solo se il file ha più certificati)."""
+        assert self._result is not None
+        if len(self._result.certificates) < 2:
+            return None
+        link = self._result.chain.links[index]
+        if link.status is LinkStatus.SELF_SIGNED_OK:
+            return "Radice autofirmata, firma valida ✔"
+        if link.status is LinkStatus.SIGNATURE_OK and link.issuer_index is not None:
+            return f"Firmato da «{self._display_name(link.issuer_index)}», firma valida ✔"
+        if link.status is LinkStatus.ISSUER_MISSING:
+            return "Emittente non presente nel file ⚠"
+        return "Firma NON valida ✘"
+
     def _show_selected(self, row: int) -> None:
         if self._result is None or not 0 <= row < len(self._result.certificates):
             self._detail.clear()
             return
-        self._detail.show_certificate(self._result.certificates[row])
+        self._detail.show_certificate(
+            self._result.certificates[row], self._result.expiry[row], self._chain_text(row)
+        )

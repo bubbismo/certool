@@ -10,7 +10,7 @@ Decisioni: Python 3.12, venv + pip, PySide6-Essentials, PyInstaller `--onefile`.
 | 3 | Core: lettura P12 (anche vecchi) e catena | fatta |
 | 4 | UI: apri e ispeziona | fatta |
 | 5 | Estensioni standard | fatta |
-| 6 | Verifiche (scadenza, accoppiamento, catena) | |
+| 6 | Verifiche (scadenza, accoppiamento, catena) | fatta |
 | 7 | Estrazione | |
 | 8 | Conversione PEM/DER/Base64 | |
 | 9 | P12: cambio password, ricifratura, creazione | |

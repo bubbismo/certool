@@ -1,5 +1,23 @@
 """Modelli dati esposti all'interfaccia (ri-esportati dal core)."""
 
-from certool.core.models import CertInfo, KeyInfo, NameAttribute
+from certool.core.models import (
+    CertInfo,
+    ChainLink,
+    ChainReport,
+    ExpiryInfo,
+    ExpiryStatus,
+    KeyInfo,
+    LinkStatus,
+    NameAttribute,
+)
 
-__all__ = ["CertInfo", "KeyInfo", "NameAttribute"]
+__all__ = [
+    "CertInfo",
+    "ChainLink",
+    "ChainReport",
+    "ExpiryInfo",
+    "ExpiryStatus",
+    "KeyInfo",
+    "LinkStatus",
+    "NameAttribute",
+]

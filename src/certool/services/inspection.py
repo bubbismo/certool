@@ -1,46 +1,97 @@
 """Caso d'uso: aprire un file e ispezionarne i certificati."""
 
 from dataclasses import dataclass
+from datetime import datetime
 from pathlib import Path
 
+from cryptography import x509
+
 from certool.core.certificate import describe_certificate, describe_key, load_certificates
-from certool.core.models import CertInfo, KeyInfo
+from certool.core.models import CertInfo, ChainReport, ExpiryInfo, KeyInfo
 from certool.core.pkcs12 import load_pkcs12, looks_like_pkcs12
+from certool.core.verification import (
+    DEFAULT_WARNING_DAYS,
+    check_expiry,
+    key_matches_certificate,
+    verify_chain,
+)
 from certool.infrastructure.files import read_file
 
 
 @dataclass(frozen=True)
 class InspectionResult:
-    """Risultato dell'ispezione. Non contiene mai la chiave privata, solo i suoi dati."""
+    """Risultato dell'ispezione. Non contiene mai la chiave privata, solo i suoi dati.
+
+    `expiry` ha un elemento per ogni certificato, nello stesso ordine di `certificates`.
+    """
 
     file_name: str
     source_format: str  # "PEM", "DER" o "P12"
     certificates: tuple[CertInfo, ...]  # nell'ordine del file; per i P12 prima il principale
+    expiry: tuple[ExpiryInfo, ...]
+    chain: ChainReport
     has_private_key: bool = False
     private_key_info: KeyInfo | None = None
+    key_matches_certificate: bool | None = None  # None se non c'è chiave o certificato principale
     friendly_name: str | None = None
 
 
-def inspect_file(path: Path, password: str | None = None) -> InspectionResult:
+def inspect_file(
+    path: Path,
+    password: str | None = None,
+    *,
+    now: datetime | None = None,
+    warning_days: int = DEFAULT_WARNING_DAYS,
+) -> InspectionResult:
     """Apre `path`. Per i P12 protetti solleva Pkcs12PasswordRequiredError o Pkcs12PasswordError."""
-    return inspect_bytes(read_file(path), path.name, password)
+    return inspect_bytes(read_file(path), path.name, password, now=now, warning_days=warning_days)
 
 
-def inspect_bytes(data: bytes, file_name: str, password: str | None = None) -> InspectionResult:
+def inspect_bytes(
+    data: bytes,
+    file_name: str,
+    password: str | None = None,
+    *,
+    now: datetime | None = None,
+    warning_days: int = DEFAULT_WARNING_DAYS,
+) -> InspectionResult:
     if looks_like_pkcs12(data):
         bundle = load_pkcs12(data, password.encode("utf-8") if password is not None else None)
         key = bundle.private_key
-        return InspectionResult(
-            file_name=file_name,
-            source_format="P12",
-            certificates=tuple(describe_certificate(c) for c in bundle.all_certificates()),
+        certs = bundle.all_certificates()
+        matches = None
+        if key is not None and bundle.certificate is not None:
+            matches = key_matches_certificate(key, bundle.certificate)
+        return _build(
+            file_name,
+            "P12",
+            certs,
+            now,
+            warning_days,
             has_private_key=key is not None,
             private_key_info=describe_key(key.public_key()) if key is not None else None,
+            key_matches_certificate=matches,
             friendly_name=bundle.friendly_name,
         )
     certs = load_certificates(data)
+    source_format = "PEM" if b"-----BEGIN" in data else "DER"
+    return _build(file_name, source_format, certs, now, warning_days)
+
+
+def _build(
+    file_name: str,
+    source_format: str,
+    certs: list[x509.Certificate],
+    now: datetime | None,
+    warning_days: int,
+    **extra: object,
+) -> InspectionResult:
+    infos = tuple(describe_certificate(c) for c in certs)
     return InspectionResult(
         file_name=file_name,
-        source_format="PEM" if b"-----BEGIN" in data else "DER",
-        certificates=tuple(describe_certificate(c) for c in certs),
+        source_format=source_format,
+        certificates=infos,
+        expiry=tuple(check_expiry(i.not_before, i.not_after, now, warning_days) for i in infos),
+        chain=verify_chain(certs),
+        **extra,  # type: ignore[arg-type]
     )

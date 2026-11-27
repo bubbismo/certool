@@ -19,6 +19,6 @@ def test_apertura_pem_mostra_i_dettagli(self_signed_cert: x509.Certificate, tmp_
     assert window.windowTitle() == "CerTool - prova.pem"
     assert window._chain.count() == 1
     assert window._chain.item(0).text() == "Test Cert"
-    assert window._detail._form.rowCount() == 11
+    assert window._detail._form.rowCount() == 12
     value = window._detail._form.itemAt(0, QFormLayout.ItemRole.FieldRole).widget()
     assert value.isVisibleTo(window._detail)

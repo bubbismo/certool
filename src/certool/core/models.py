@@ -2,6 +2,7 @@
 
 from dataclasses import dataclass
 from datetime import datetime
+from enum import Enum
 
 
 @dataclass(frozen=True)
@@ -48,3 +49,43 @@ class CertInfo:
     sha256: str
     self_signed: bool
     extensions: tuple[ExtensionInfo, ...] = ()
+
+
+class ExpiryStatus(Enum):
+    VALID = "valid"
+    EXPIRING = "expiring"
+    EXPIRED = "expired"
+    NOT_YET_VALID = "not_yet_valid"
+
+
+@dataclass(frozen=True)
+class ExpiryInfo:
+    status: ExpiryStatus
+    days_remaining: int  # negativo se scaduto; giorni alla scadenza (arrotondati per difetto)
+
+
+class LinkStatus(Enum):
+    SELF_SIGNED_OK = "self_signed_ok"  # radice autofirmata con firma valida
+    SIGNATURE_OK = "signature_ok"  # emittente presente nel file e firma valida
+    ISSUER_MISSING = "issuer_missing"  # emittente non presente nel file
+    SIGNATURE_INVALID = "signature_invalid"  # emittente presente ma la firma non torna
+
+
+@dataclass(frozen=True)
+class ChainLink:
+    index: int  # posizione del certificato nell'elenco
+    issuer_index: int | None  # posizione dell'emittente, se presente
+    status: LinkStatus
+
+
+@dataclass(frozen=True)
+class ChainReport:
+    links: tuple[ChainLink, ...]
+
+    @property
+    def complete(self) -> bool:
+        """Tutti i certificati risalgono a una radice autofirmata valida, nel file."""
+        return all(
+            link.status in (LinkStatus.SELF_SIGNED_OK, LinkStatus.SIGNATURE_OK)
+            for link in self.links
+        ) and any(link.status is LinkStatus.SELF_SIGNED_OK for link in self.links)
