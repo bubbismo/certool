@@ -46,6 +46,7 @@ Claude Code legge questo documento e prepara un piano di sviluppo, approvato da 
 ## Vincoli di sicurezza
 
 - Tutto funziona in locale: nessuna chiave, certificato o password passa da servizi online né da connessioni di rete.
+- Unica eccezione, esplicita e controllata dall'utente: la verifica dello stato di revoca (funzione 7). Parte solo su richiesta esplicita, contatta unicamente gli URL scritti nel certificato (AIA per l'OCSP, punti di distribuzione per la CRL) e invia al massimo il certificato e quello dell'emittente, mai chiavi o password. Nessun'altra funzione usa la rete.
 - Le password non vengono mai scritte nei log, né in file temporanei, né passate come argomenti di comandi.
 - Le chiavi private restano in memoria il minimo indispensabile e non vengono salvate se non su richiesta esplicita dell'utente.
 - Nessuna telemetria.
@@ -85,6 +86,14 @@ Claude Code legge questo documento e prepara un piano di sviluppo, approvato da 
 - Estensioni tipiche dei QTSP: QCStatements, policy di certificazione, identificatori ETSI, punti di distribuzione CRL, accesso alle informazioni dell'emittente (AIA).
 - Estensioni sconosciute mostrate in formato grezzo, con OID e contenuto decodificato per quanto possibile.
 - Vista ad albero e vista testuale, con possibilità di copiare i valori.
+
+### 7. Verifica dello stato di revoca (OCSP e CRL)
+- Parte solo su richiesta esplicita dell'utente, mai in automatico all'apertura di un file.
+- Contatta unicamente gli URL presenti nel certificato: AIA per l'OCSP, punti di distribuzione per la CRL. Servono il certificato e quello dell'emittente; non viene mai inviata alcuna chiave o password.
+- CRL: mostra data di emissione, prossimo aggiornamento, numero della CRL e se il certificato è revocato, con motivo e data. Verifica la firma della CRL.
+- OCSP: mostra stato (valido, revocato, sconosciuto), orario della risposta e sua validità, con verifica della firma.
+- Un avviso segnala le CRL scadute o in scadenza.
+- Il codice di rete sta in un modulo separato del livello infrastruttura, con timeout, gestione degli errori e test con risposte simulate.
 
 ## Idee per dopo
 - Confronto tra due certificati.

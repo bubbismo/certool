@@ -19,3 +19,28 @@ Decisioni: Python 3.12, venv + pip, PySide6-Essentials, PyInstaller `--onefile`.
 | 11 | Lettore completo: core (QCStatements, ETSI, CRL, AIA) | |
 | 12 | Lettore completo: UI (albero e testo) | |
 | 13 | Rifinitura | |
+| 14 | Verifica dello stato di revoca via OCSP e CRL (unica funzione che usa la rete, solo su richiesta) | |
+
+## Fetta 14: stato di revoca (OCSP e CRL)
+
+**Obiettivo.** Su richiesta esplicita dell'utente, controllare se un certificato è revocato, via CRL e via OCSP, contattando solo gli URL scritti nel certificato.
+
+**Regole (dai requisiti, funzione 7).**
+- Mai in automatico: parte solo con un comando dell'utente. Prima di contattare la rete l'app elenca gli URL che userà e chiede conferma.
+- URL ammessi: solo quelli del certificato (AIA per l'OCSP, punti di distribuzione per la CRL). Nessun URL inserito a mano.
+- Dati inviati: per l'OCSP la richiesta contiene l'identificativo del certificato (hash di emittente e numero di serie), mai chiavi o password. La CRL è un semplice download. Serve il certificato dell'emittente (dal file aperto).
+- CRL: data di emissione, prossimo aggiornamento, numero della CRL, stato del certificato con motivo e data di revoca, firma della CRL verificata con l'emittente. Avviso se la CRL è scaduta o sta per scadere.
+- OCSP: stato (valido / revocato / sconosciuto), orario della risposta e sua validità, firma verificata (con l'emittente o con il certificato del risponditore delegato incluso nella risposta).
+
+**Architettura.**
+- `infrastructure/network.py`: unico modulo che usa la rete (libreria standard, nessuna dipendenza nuova). Timeout, limite alla dimensione scaricata, errori chiari (nessuna connessione, timeout, risposta non valida, URL non supportato). Usa le impostazioni proxy di Windows.
+- `core/revocation.py`: interpretazione delle risposte (costruzione della richiesta OCSP, lettura di CRL e risposte OCSP, verifica delle firme). Funziona su byte, senza rete.
+- `services/revocation.py`: orchestra rete e core, restituisce un risultato leggibile dall'interfaccia.
+- UI: comando esplicito per il certificato selezionato, finestra di conferma con gli URL, esito e avvisi.
+- Il test di architettura viene esteso: solo `infrastructure/network.py` può importare moduli di rete.
+
+**Test.** Con risposte simulate, senza rete reale: CRL e risposte OCSP generate dai test (valido, revocato con motivo, sconosciuto, scaduta, in scadenza, firma non valida, risponditore delegato), errori di rete e timeout simulati, certificato senza AIA o senza punti di distribuzione.
+
+**Criterio di fine.** Dall'app si avvia il controllo su un certificato, si vede l'elenco degli URL e si conferma; esito e avvisi sono corretti sui casi simulati, e nessuna richiesta di rete parte senza conferma.
+
+**Note.** La fetta è probabilmente da dividere in due (14a CRL, 14b OCSP) quando ci arriviamo. Dopo di essa va ripassata la fetta 13 (README e documentazione devono dichiarare l'eccezione di rete).
