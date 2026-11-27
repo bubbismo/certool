@@ -1,0 +1,20 @@
+# Piano di sviluppo
+
+Decisioni: Python 3.12, venv + pip, PySide6-Essentials, PyInstaller `--onefile`. Documento vivo.
+
+| # | Fetta | Stato |
+|---|---|---|
+| 0 | Scheletro (livelli, finestra, tema, test, lint) | in corso |
+| 1 | Build exe PyInstaller | |
+| 2 | Core: lettura PEM/DER/CRT/CER | |
+| 3 | Core: lettura P12 (anche vecchi) e catena | |
+| 4 | UI: apri e ispeziona | |
+| 5 | Estensioni standard | |
+| 6 | Verifiche (scadenza, accoppiamento, catena) | |
+| 7 | Estrazione | |
+| 8 | Conversione PEM/DER/Base64 | |
+| 9 | P12: cambio password, ricifratura, creazione | |
+| 10 | CSR (generazione e lettura) | |
+| 11 | Lettore completo: core (QCStatements, ETSI, CRL, AIA) | |
+| 12 | Lettore completo: UI (albero e testo) | |
+| 13 | Rifinitura | |
