@@ -88,6 +88,7 @@ class PathLink:
     not_before: datetime
     not_after: datetime
     checks: tuple[PathCheck, ...] = ()
+    der: bytes = b""  # il certificato (dato pubblico), per i controlli che ne hanno bisogno
 
     @property
     def failed(self) -> bool:
@@ -509,6 +510,7 @@ def _links(chain: list[x509.Certificate], at: datetime) -> tuple[PathLink, ...]:
                 not_before=cert.not_valid_before_utc,
                 not_after=cert.not_valid_after_utc,
                 checks=tuple(checks),
+                der=certificate_der(cert),
             )
         )
     return tuple(links)
@@ -636,6 +638,7 @@ def _partial_links(chain: list[x509.Certificate], at: datetime) -> tuple[PathLin
                 not_before=cert.not_valid_before_utc,
                 not_after=cert.not_valid_after_utc,
                 checks=tuple(checks),
+                der=certificate_der(cert),
             )
         )
     return tuple(links)

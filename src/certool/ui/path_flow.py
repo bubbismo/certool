@@ -32,6 +32,7 @@ from certool.services.pathvalidation import (
     save_path_report,
     validate_certificate,
 )
+from certool.ui.path_revocation_flow import run_path_revocation
 from certool.ui.trust_dialog import TrustDialog
 
 _STATE_MARKS = {
@@ -95,6 +96,11 @@ class PathResultDialog(QDialog):
         notes.setWordWrap(True)
         layout.addWidget(notes)
         buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Close)
+        revocation = buttons.addButton(
+            "Verifica la revoca del percorso...", QDialogButtonBox.ButtonRole.ActionRole
+        )
+        revocation.setToolTip("Contatta la rete solo dopo la tua conferma")
+        revocation.clicked.connect(lambda: run_path_revocation(self, self.report))
         save = buttons.addButton("Salva come testo...", QDialogButtonBox.ButtonRole.ActionRole)
         save.clicked.connect(self._save)
         buttons.rejected.connect(self.reject)

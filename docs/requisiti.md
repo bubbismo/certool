@@ -94,6 +94,7 @@ Claude Code legge questo documento e prepara un piano di sviluppo, approvato da 
 - CRL: mostra data di emissione, prossimo aggiornamento, numero della CRL e se il certificato è revocato, con motivo e data. Verifica la firma della CRL.
 - OCSP: mostra stato (valido, revocato, sconosciuto), orario della risposta e sua validità, con verifica della firma.
 - Un avviso segnala le CRL scadute. Non c'è avviso per quelle prossime alla scadenza: i tempi di rinnovo delle CRL sono stretti per natura.
+- Lungo un percorso di certificazione la verifica si può chiedere per tutti gli anelli in una volta, con un solo consenso che elenca ogni indirizzo; si contattano comunque solo gli indirizzi scritti nel certificato di ciascun anello, e l'ancora di fiducia non si controlla.
 - Il codice di rete sta in un modulo separato del livello infrastruttura, con timeout, gestione degli errori e test con risposte simulate.
 
 ### 8. CRL, risposte OCSP e marche temporali (RFC 3161)
