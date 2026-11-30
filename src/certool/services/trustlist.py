@@ -19,6 +19,7 @@ from certool.core.trustlist import (
     TrustList,
     Verdict,
     find_issuer,
+    load_service_certificate,
     parse_trust_list,
 )
 from certool.infrastructure import trustlist_store
@@ -147,6 +148,28 @@ def remove_trust_list(sha256: str) -> bool:
 
 
 # --- ricerca ---
+
+
+def service_certificates(at: datetime | None = None) -> tuple[x509.Certificate, ...]:
+    """I certificati dei servizi CA/QC con stato attivo alla data `at`, dalle liste importate.
+
+    Servono come ancore facoltative nella validazione del percorso. Dato che la firma XML delle
+    liste non è verificata, usarli è una scelta esplicita dell'utente.
+    """
+    moment = at or datetime.now(UTC)
+    found: dict[bytes, x509.Certificate] = {}
+    for trust_list in load_trust_lists():
+        if trust_list.is_list_of_lists:
+            continue
+        for provider in trust_list.providers:
+            for service in provider.services:
+                period = service.status_at(moment)
+                if not service.is_qualified_ca or period is None or not period.active:
+                    continue
+                for der in service.identity.certificates:
+                    if der not in found and (cert := load_service_certificate(der)) is not None:
+                        found[der] = cert
+    return tuple(found.values())
 
 
 @dataclass(frozen=True)

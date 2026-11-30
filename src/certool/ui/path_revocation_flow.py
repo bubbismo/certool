@@ -229,11 +229,21 @@ def _run(
     return worker.result
 
 
-def run_path_revocation(parent: QWidget, report: PathReport) -> None:
+def ask_path_revocation(
+    parent: QWidget, report: PathReport
+) -> tuple[PathRevocationResult, PathRevocationMode] | None:
+    """Chiede il consenso, poi controlla la revoca. None se l'utente annulla o c'è un errore."""
     consent = ConsentDialog(parent, report)
     if consent.exec() != QDialog.DialogCode.Accepted:
-        return
+        return None
     plan = consent.plan()
     result = _run(parent, report, plan)
-    if result is not None:
-        ResultDialog(parent, result, plan.mode).exec()
+    if result is None:
+        return None
+    return result, plan.mode
+
+
+def run_path_revocation(parent: QWidget, report: PathReport) -> None:
+    answer = ask_path_revocation(parent, report)
+    if answer is not None:
+        ResultDialog(parent, answer[0], answer[1]).exec()
