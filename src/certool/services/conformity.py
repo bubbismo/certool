@@ -14,7 +14,7 @@ from certool.core.conformity import (
     Verdict,
     evaluate,
 )
-from certool.core.conformity.model import POLICY_CLASSES, Finding
+from certool.core.conformity.model import POLICY_CLASSES, Finding, Group
 from certool.infrastructure.files import write_file
 from certool.infrastructure.settings import (
     ETSI_CLASSES,
@@ -29,6 +29,7 @@ __all__ = [
     "ConformityConfig",
     "ConformityReport",
     "Finding",
+    "Group",
     "Verdict",
     "config_from_settings",
     "edition_description",
@@ -68,6 +69,7 @@ def config_from_settings(settings: Settings) -> ConformityConfig:
         ca_supports_ocsp=settings.etsi_ca_ocsp,
         subject_override=_SUBJECT[settings.etsi_subject],
         policy_map=tuple(sorted(settings.etsi_policy_map.items())),
+        cps_max_revocation_delay_hours=settings.etsi_cps_delay_hours or None,
     )
 
 

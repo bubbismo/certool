@@ -23,6 +23,7 @@ from PySide6.QtWidgets import (
 from certool.services.conformity import (
     ConformityReport,
     Finding,
+    Group,
     Verdict,
     edition_description,
     save_report,
@@ -54,7 +55,12 @@ _FILTERS: list[tuple[str, frozenset[Verdict]]] = [
     ("Informazioni", frozenset({Verdict.INFO})),
     ("Non applicabili", frozenset({Verdict.NOT_APPLICABLE})),
     ("Tutti", frozenset(Verdict)),
+    (
+        "Da verificare con evidenze esterne (sezione I)",
+        frozenset(Verdict) - {Verdict.NOT_APPLICABLE},
+    ),
 ]
+EXTERNAL_FILTER = len(_FILTERS) - 1  # mostra solo i controlli del gruppo I
 
 
 def finding_details(finding: Finding) -> str:
@@ -163,6 +169,8 @@ class ConformityView(QWidget):
             return
         wanted = _FILTERS[self.filter.currentIndex()][1]
         self._shown = [f for f in self._report.findings if f.verdict in wanted]
+        if self.filter.currentIndex() == EXTERNAL_FILTER:
+            self._shown = [f for f in self._shown if f.group is Group.EXTERNAL]
         self.table.setRowCount(len(self._shown))
         for row, f in enumerate(self._shown):
             values = [f.check_id, _MARKS[f.verdict], f.title, f.edition, f.found]

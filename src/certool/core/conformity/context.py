@@ -68,6 +68,10 @@ NATURAL_CLASSES = {"QCP-n", "QCP-n-qscd"}
 LEGAL_CLASSES = {"QCP-l", "QCP-l-qscd"}
 QSCD_CLASSES = {"QCP-n-qscd", "QCP-l-qscd"}
 
+OID_VALIDITY_ASSURED = "0.4.0.194121.2.1"  # EN 319 412-1 §5.2.2
+OID_NO_REV_AVAIL = "2.5.29.56"  # RFC 9608
+OID_CRL_DP = "2.5.29.31"
+OID_AIA = "1.3.6.1.5.5.7.1.1"
 OID_ORGANIZATION_IDENTIFIER = "2.5.4.97"
 OID_PSEUDONYM = "2.5.4.65"
 IDENTIFICATION_ATTRIBUTES = {  # attributi di identificazione del soggetto (412-2 §4.2.4)
@@ -196,6 +200,28 @@ def read_limit_value(info: der.Tlv | None) -> tuple[str | int, int, int]:
 # --- contesto ---
 
 
+def read_semantics(info: der.Tlv | None) -> tuple[str | None, tuple[str, ...]]:
+    """Semantics identifier e URI delle nameRegistrationAuthorities (RFC 3739, statement 2)."""
+    if info is None:
+        return None, ()
+    kids = _kids(info)
+    semantics = None
+    urls: list[str] = []
+    for kid in kids:
+        if kid.tag == der.TAG_OID and semantics is None:
+            semantics = der.decode_oid(kid.value)
+        elif kid.tag == der.TAG_SEQUENCE:
+            for name in _kids(kid):
+                if name.tag == 0x86:  # uniformResourceIdentifier [6]
+                    urls.append(name.value.decode("utf-8", errors="replace"))
+    return semantics, tuple(urls)
+
+
+def name_values(name: x509.Name, oid: str) -> list[str]:
+    """I valori testuali degli attributi di `name` con quell'OID, nell'ordine in cui compaiono."""
+    return [str(a.value) for a in name if a.oid.dotted_string == oid]
+
+
 @dataclass(frozen=True)
 class KeyUsageBits:
     present: bool = False
@@ -221,6 +247,10 @@ class CertContext:
         default_factory=dict
     )  # OID -> classe (diretta o da mappa)
     direct_etsi: tuple[str, ...] = ()  # OID ETSI presenti nel certificato
+    semantics: tuple[str, ...] = ()  # semantics identifier (RFC 3739) presenti
+    registration_urls: tuple[str, ...] = ()  # nameRegistrationAuthorities (URI)
+    validity_assured: bytes | None = None  # valore dell'estensione, None se assente
+    edition: str = "reg"  # edizione in valutazione: «reg» o «latest» (controlli edition_aware)
 
     def ext(self, oid: str) -> x509.Extension[x509.ExtensionType] | None:
         return self.extensions.get(oid)
@@ -404,6 +434,21 @@ def build_context(
         elif oid in mapping:
             policy_classes[oid] = mapping[oid]
     profile = detect_profile(cert, extensions, qc, set(policy_classes.values()), config)
+    semantics: list[str] = []
+    urls: list[str] = []
+    for statement in qc.get(RFC3739_SEMANTICS):
+        try:
+            found, found_urls = read_semantics(statement.info)
+        except ValueError:
+            continue
+        if found:
+            semantics.append(found)
+        urls.extend(found_urls)
+    validity = extensions.get(OID_VALIDITY_ASSURED)
+    validity_value = None
+    if validity is not None:
+        value = validity.value
+        validity_value = value.value if isinstance(value, x509.UnrecognizedExtension) else b""
     return CertContext(
         cert=cert,
         config=config,
@@ -415,4 +460,7 @@ def build_context(
         policy_oids=policies,
         policy_classes=policy_classes,
         direct_etsi=tuple(direct),
+        semantics=tuple(semantics),
+        registration_urls=tuple(urls),
+        validity_assured=validity_value,
     )

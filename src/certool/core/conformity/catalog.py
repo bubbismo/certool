@@ -6,6 +6,7 @@ e si lega alla voce tramite l'identificativo. Lo stesso identificativo e gli ste
 compaiono nel documento del catalogo, che resta la fonte.
 """
 
+from certool.core.conformity.catalog_extra import GROUP_B, GROUP_D, GROUP_G, GROUP_H, GROUP_I
 from certool.core.conformity.model import (
     Applies,
     Basis,
@@ -30,7 +31,7 @@ def _r(standard: str, ids: str) -> Ref:
     return Ref(standard, ids)
 
 
-CATALOG: tuple[Rule, ...] = (
+_CORE: tuple[Rule, ...] = (
     # --- A. Profilazione ---
     Rule(
         "P-01", Group.PROFILE, "Tipo di certificato: utente finale, CA o risponditore OCSP",
@@ -115,4 +116,13 @@ CATALOG: tuple[Rule, ...] = (
          Modal.CONDITIONAL, _D, (_r("412-3", "LEG-4.1-1"), _r("412-2", "§4.2.4"), _r("412-5", "Table 2")), _EE),
 )  # fmt: skip
 
+_GROUP_ORDER = [g for g in Group]  # A, B, C... I, nell'ordine del documento
+
+
+def _ordered() -> tuple[Rule, ...]:
+    everything = (*_CORE, *GROUP_B, *GROUP_D, *GROUP_G, *GROUP_H, *GROUP_I)
+    return tuple(sorted(everything, key=lambda r: _GROUP_ORDER.index(r.group)))  # stabile
+
+
+CATALOG: tuple[Rule, ...] = _ordered()
 CATALOG_BY_ID = {rule.check_id: rule for rule in CATALOG}

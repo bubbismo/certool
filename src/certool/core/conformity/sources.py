@@ -140,6 +140,7 @@ SOURCES: dict[str, Source] = {
             "ENISA",
             "",
             "v2.0",
+            "v2.0",
         ),
         Source(
             "rfc_9608",

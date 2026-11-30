@@ -7,6 +7,7 @@ from PySide6.QtWidgets import (
     QComboBox,
     QDialog,
     QDialogButtonBox,
+    QDoubleSpinBox,
     QFormLayout,
     QLabel,
     QPlainTextEdit,
@@ -65,6 +66,14 @@ class ConformityOptionsDialog(QDialog):
         self.ocsp = QCheckBox("La CA offre l'OCSP (il certificato deve avere l'indirizzo nell'AIA)")
         self.ocsp.setChecked(settings.etsi_ca_ocsp)
         form.addRow(self.ocsp)
+        self.cps_delay = QDoubleSpinBox()
+        self.cps_delay.setRange(0, 168)
+        self.cps_delay.setDecimals(1)
+        self.cps_delay.setSingleStep(0.5)
+        self.cps_delay.setSuffix(" ore")
+        self.cps_delay.setSpecialValueText("non indicato")
+        self.cps_delay.setValue(settings.etsi_cps_delay_hours)
+        form.addRow("Ritardo massimo di revoca del CPS", self.cps_delay)
         layout.addLayout(form)
         layout.addWidget(
             QLabel(
@@ -105,5 +114,6 @@ class ConformityOptionsDialog(QDialog):
             etsi_ca_crl=self.crl.isChecked(),
             etsi_ca_ocsp=self.ocsp.isChecked(),
             etsi_policy_map=mapping,
+            etsi_cps_delay_hours=float(self.cps_delay.value()),
         )
         self.accept()

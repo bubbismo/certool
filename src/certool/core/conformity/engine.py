@@ -4,11 +4,21 @@
 """
 
 import logging
+from dataclasses import replace
 from datetime import UTC, datetime
 
 from cryptography import x509
 
+from certool.core.conformity import (  # noqa: F401 - registrano i controlli
+    rules,
+    rules_crypto,
+    rules_external,
+    rules_names,
+    rules_revocation,
+    rules_semantics,
+)
 from certool.core.conformity.catalog import CATALOG, CATALOG_VERSION
+from certool.core.conformity.common import REGISTRY
 from certool.core.conformity.context import CertContext, build_context
 from certool.core.conformity.model import (
     Applies,
@@ -21,7 +31,6 @@ from certool.core.conformity.model import (
     Rule,
     Verdict,
 )
-from certool.core.conformity.rules import REGISTRY
 from certool.core.conformity.sources import cite, cite_text
 
 log = logging.getLogger("certool.core.conformity")
@@ -118,8 +127,13 @@ def _finding(rule: Rule, outcome: Outcome, edition_label: str, basis_key: str | 
     )
 
 
-def _findings_for(rule: Rule, outcome: Outcome, config: ConformityConfig) -> list[Finding]:
-    adapted = [(e, _for_edition(rule, outcome, e)) for e in _editions(config)]
+def _findings_for(rule: Rule, ctx: CertContext, config: ConformityConfig) -> list[Finding]:
+    editions = _editions(config)
+    shared = None if rule.edition_aware else _outcome(rule, ctx)
+    adapted = []
+    for edition in editions:
+        outcome = shared if shared is not None else _outcome(rule, replace(ctx, edition=edition))
+        adapted.append((edition, _for_edition(rule, outcome, edition)))
     if len(adapted) == 2 and adapted[0][1] == adapted[1][1]:
         return [_finding(rule, adapted[0][1], BOTH_LABEL, None)]  # stesso esito: una riga sola
     return [_finding(rule, result, EDITION_LABEL[e], e) for e, result in adapted]
@@ -136,5 +150,5 @@ def evaluate(
     ctx = build_context(cert, config, now)
     findings: list[Finding] = []
     for rule in CATALOG:
-        findings.extend(_findings_for(rule, _outcome(rule, ctx), config))
+        findings.extend(_findings_for(rule, ctx, config))
     return ConformityReport(CATALOG_VERSION, now, config, ctx.profile, tuple(findings))

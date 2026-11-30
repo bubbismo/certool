@@ -7,7 +7,7 @@ from datetime import UTC, datetime, timedelta
 import pytest
 from cryptography import x509
 from cryptography.hazmat.primitives import hashes
-from cryptography.hazmat.primitives.asymmetric import ec
+from cryptography.hazmat.primitives.asymmetric import ec, ed448, ed25519
 from cryptography.x509.oid import NameOID, ObjectIdentifier
 
 from certool.core import der
@@ -20,7 +20,7 @@ from certool.core.conformity import (
     evaluate,
 )
 from certool.core.conformity import engine as engine_module
-from certool.core.conformity.rules import REGISTRY
+from certool.core.conformity.common import REGISTRY
 from certool.core.conformity.sources import ALIASES, SOURCES, source_of
 
 NOW = datetime(2026, 11, 30, 12, 0, tzinfo=UTC)
@@ -110,6 +110,16 @@ def make_cert(
     aki: bool = True,
     extra: list[tuple[x509.ExtensionType | x509.UnrecognizedExtension, bool]] | None = None,
     ca: bool = False,
+    issuer: list[x509.NameAttribute] | None = None,
+    aia: bool = True,
+    cdp: bool = True,
+    semantics: bool = True,
+    not_after: datetime | None = None,
+    not_before: datetime | None = None,
+    subject_key: object | None = None,
+    sign_key: object | None = None,
+    sign_hash: hashes.HashAlgorithm | None = None,
+    sign_padding: object | None = None,
 ) -> x509.Certificate:
     name = x509.Name(
         subject
@@ -124,12 +134,52 @@ def make_cert(
     builder = (
         x509.CertificateBuilder()
         .subject_name(name)
-        .issuer_name(x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "CA Prova")]))
-        .public_key(_KEY.public_key())
+        .issuer_name(
+            x509.Name(
+                issuer
+                or [
+                    x509.NameAttribute(NameOID.COUNTRY_NAME, "IT"),
+                    x509.NameAttribute(NameOID.ORGANIZATION_NAME, "CA Prova S.p.A."),
+                    x509.NameAttribute(ObjectIdentifier("2.5.4.97"), "VATIT-01234567890"),
+                    x509.NameAttribute(NameOID.COMMON_NAME, "CA Prova"),
+                ]
+            )
+        )
+        .public_key((subject_key or _KEY).public_key())  # type: ignore[attr-defined]
         .serial_number(0x1234)
-        .not_valid_before(NOW - timedelta(days=10))
-        .not_valid_after(NOW + timedelta(days=700))
+        .not_valid_before(not_before or NOW - timedelta(days=10))
+        .not_valid_after(not_after or NOW + timedelta(days=700))
     )
+    if aia:
+        builder = builder.add_extension(
+            x509.AuthorityInformationAccess(
+                [
+                    x509.AccessDescription(
+                        x509.oid.AuthorityInformationAccessOID.CA_ISSUERS,
+                        x509.UniformResourceIdentifier("http://ca.example.test/ca.cer"),
+                    ),
+                    x509.AccessDescription(
+                        x509.oid.AuthorityInformationAccessOID.OCSP,
+                        x509.UniformResourceIdentifier("http://ocsp.example.test"),
+                    ),
+                ]
+            ),
+            False,
+        )
+    if cdp:
+        builder = builder.add_extension(
+            x509.CRLDistributionPoints(
+                [
+                    x509.DistributionPoint(
+                        [x509.UniformResourceIdentifier("http://crl.example.test/ca.crl")],
+                        None,
+                        None,
+                        None,
+                    )
+                ]
+            ),
+            False,
+        )
     if aki:
         builder = builder.add_extension(
             x509.AuthorityKeyIdentifier.from_issuer_public_key(_CA_KEY.public_key()), False
@@ -141,12 +191,21 @@ def make_cert(
     if pols is not None:
         builder = builder.add_extension(policies(*pols), pols_critical)
     if qc is True:
-        builder = builder.add_extension(qc_extension(GOOD_QC), qc_critical)
+        statements = [*GOOD_QC]
+        if semantics:
+            statements.append(stmt("1.3.6.1.5.5.7.11.2", _seq(_oid("0.4.0.194121.1.1"))))
+        builder = builder.add_extension(qc_extension(statements), qc_critical)
     elif qc:
         builder = builder.add_extension(qc_extension(qc), qc_critical)  # type: ignore[arg-type]
     for ext, critical in extra or []:
         builder = builder.add_extension(ext, critical)
-    return builder.sign(_CA_KEY, hashes.SHA256())
+    key = sign_key or _CA_KEY
+    if isinstance(key, ed25519.Ed25519PrivateKey | ed448.Ed448PrivateKey):
+        return builder.sign(key, None)
+    algorithm = sign_hash or hashes.SHA256()
+    if sign_padding is not None:
+        return builder.sign(key, algorithm, rsa_padding=sign_padding)  # type: ignore[arg-type]
+    return builder.sign(key, algorithm)  # type: ignore[arg-type]
 
 
 def verdicts(cert: x509.Certificate, **config: object) -> dict[str, Verdict]:
@@ -225,7 +284,8 @@ def test_profilo_persona_giuridica_da_qctype_e_attributi() -> None:
         x509.NameAttribute(ObjectIdentifier("2.5.4.97"), "VATIT-01234567890"),
         x509.NameAttribute(NameOID.COMMON_NAME, "Esempio S.p.A."),
     ]
-    qc = [stmt(ESI4 + "1"), qc_type(ESI4 + "6.2"), stmt(ESI4 + "4")]
+    legal = stmt("1.3.6.1.5.5.7.11.2", _seq(_oid("0.4.0.194121.1.2")))
+    qc = [stmt(ESI4 + "1"), qc_type(ESI4 + "6.2"), stmt(ESI4 + "4"), legal]
     cert = make_cert(subject=subject, qc=qc, pols=(QCP_L_QSCD,))
     report = evaluate(cert, ConformityConfig(), NOW)
     assert report.profile.subject is SubjectKind.LEGAL
@@ -381,7 +441,12 @@ def test_c01_solo_key_usage_e_basic_constraints_critici_sono_consentiti() -> Non
 def test_c01_estensioni_con_regola_specifica(
     extension: x509.ExtensionType, name: str, source: str
 ) -> None:
-    f = _c01(make_cert(extra=[(extension, True)]))
+    cert = make_cert(
+        aia=name != "authorityInfoAccess",
+        cdp=name != "cRLDistributionPoints",
+        extra=[(extension, True)],
+    )
+    f = _c01(cert)
     assert f.verdict is V.FAIL and f.basis.value == "testo"  # type: ignore[attr-defined]
     assert name in f.found and source in f.found  # type: ignore[attr-defined]
 
@@ -718,7 +783,7 @@ def test_e14_nota_su_rfc_3739() -> None:
     sem = stmt("1.3.6.1.5.5.7.11.2", _seq(_oid("0.4.0.194121.1.1")))
     cert = make_cert(qc=[*GOOD_QC, sem])
     assert verdicts(cert)["E-14"] is V.INFO
-    assert verdicts(make_cert())["E-14"] is V.NOT_APPLICABLE
+    assert verdicts(make_cert(semantics=False))["E-14"] is V.NOT_APPLICABLE
     # il semantics identifier contribuisce al profilo
     assert evaluate(cert, ConformityConfig(), NOW).profile.subject is SubjectKind.NATURAL
 

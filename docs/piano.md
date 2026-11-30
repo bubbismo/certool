@@ -34,7 +34,7 @@ Decisioni: Python 3.12, venv + pip, PySide6-Essentials, PyInstaller `--onefile`.
 | 20 | ~~Creazione di CRL~~ | eliminata (richiesta utente: le CRL si analizzano e verificano, non si creano) |
 | 21 | ~~Richieste di marca temporale~~ | eliminata (richiesta utente) |
 | 22 | Conformità ETSI: motore dei controlli, profilo del soggetto, estensioni (C), QCStatements (E), policy (F), scheda «Conformità» e opzioni | fatta |
-| 23 | Conformità ETSI: campi base e nomi (B), algoritmi e chiavi (B-03/B-04), revoca e AIA (D), semantics identifier (G), validity assured (H), sezione «da verificare con evidenze esterne» | da fare |
+| 23 | Conformità ETSI: campi base e nomi (B), algoritmi e chiavi (B-03/B-04), revoca e AIA (D), semantics identifier (G), validity assured (H), sezione «da verificare con evidenze esterne» (I) | fatta |
 | 24 | Validazione del percorso di certificazione (RFC 5280), offline, ancore di fiducia scelte dall'utente | da fare |
 | 24b | Revoca lungo il percorso, con una sola conferma | da fare |
 | 25a | Trusted List UE: importazione da file XML e ricerca dell'emittente | da fare |

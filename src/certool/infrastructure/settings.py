@@ -23,6 +23,7 @@ class Settings:
     etsi_ca_ocsp: bool = True  # la CA offre OCSP
     etsi_subject: str = "auto"  # "auto", "natural" o "legal"
     etsi_policy_map: dict[str, str] = field(default_factory=dict)  # OID della policy -> classe QCP
+    etsi_cps_delay_hours: float = 0.0  # ritardo massimo di revoca del CPS; 0 = non indicato
 
 
 def settings_path() -> Path:
@@ -45,6 +46,13 @@ def _old_edition(value: object) -> object:
 
 def _flag(value: object, default: bool) -> bool:
     return value if isinstance(value, bool) else default
+
+
+def _delay(value: object) -> float:
+    """Ore di ritardo massimo di revoca: un numero tra 0 (non indicato) e 168."""
+    if isinstance(value, bool) or not isinstance(value, int | float):
+        return 0.0
+    return float(value) if 0 <= value <= 168 else 0.0
 
 
 def _policy_map(value: object) -> dict[str, str]:
@@ -82,6 +90,7 @@ def _sanitize(raw: object) -> Settings:
         etsi_ca_ocsp=_flag(raw.get("etsi_ca_ocsp"), defaults.etsi_ca_ocsp),
         etsi_subject=_choice(raw.get("etsi_subject"), ETSI_SUBJECTS, defaults.etsi_subject),
         etsi_policy_map=_policy_map(raw.get("etsi_policy_map")),
+        etsi_cps_delay_hours=_delay(raw.get("etsi_cps_delay_hours")),
     )
 
 

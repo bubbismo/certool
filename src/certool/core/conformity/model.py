@@ -58,6 +58,7 @@ class Group(Enum):
     POLICY = "F"
     SEMANTICS = "G"
     VALIDITY_ASSURED = "H"
+    EXTERNAL = "I"
 
 
 class Applies(Enum):
@@ -100,6 +101,8 @@ class Rule:
     in_latest: bool = True
     eidas: str = ""  # punto dell'Allegato I/III del Reg. 910/2014 (informativo)
     reg_note: str = ""  # differenza rispetto all'edizione del Regolamento, se c'è
+    # il controllo dà esiti diversi secondo l'edizione (algoritmi, identificatori)
+    edition_aware: bool = False
 
 
 @dataclass(frozen=True)
@@ -145,6 +148,8 @@ class ConformityConfig:
     subject_override: SubjectKind | None = None  # None = rilevamento automatico
     policy_map: tuple[tuple[str, str], ...] = ()  # (OID della policy del TSP, classe ETSI)
     eu_eea_codes: frozenset[str] = DEFAULT_EU_EEA_CODES
+    # ritardo massimo di revoca dichiarato nel CPS, in ore (None = non indicato)
+    cps_max_revocation_delay_hours: float | None = None
 
 
 @dataclass(frozen=True)

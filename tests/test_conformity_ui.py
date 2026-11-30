@@ -286,3 +286,36 @@ def test_descrizione_delle_edizioni_e_rapporto_con_i_titoli_estesi() -> None:
         "Fonte: ETSI EN 319 412-5 – Electronic Signatures and Trust Infrastructures (ESI)" in text
     )
     assert "B04" not in text
+
+
+def test_ritardo_di_revoca_del_cps_nelle_opzioni(qapp: QApplication, tmp_path: Path) -> None:
+    assert config_from_settings(Settings()).cps_max_revocation_delay_hours is None
+    assert (
+        config_from_settings(Settings(etsi_cps_delay_hours=12.0)).cps_max_revocation_delay_hours
+        == 12.0
+    )
+    path = tmp_path / "s.json"
+    path.write_text(json.dumps({"etsi_cps_delay_hours": 12.5}), encoding="utf-8")
+    assert load_settings(path).etsi_cps_delay_hours == 12.5
+    for bad in ("tanto", -3, 500, True, None):
+        path.write_text(json.dumps({"etsi_cps_delay_hours": bad}), encoding="utf-8")
+        assert load_settings(path).etsi_cps_delay_hours == 0.0
+    dialog = ConformityOptionsDialog(MainWindow(), Settings(etsi_cps_delay_hours=6.0))
+    assert dialog.cps_delay.value() == 6.0
+    dialog.cps_delay.setValue(0)
+    dialog._accept()
+    assert dialog.result_settings().etsi_cps_delay_hours == 0.0
+
+
+def test_filtro_da_verificare_con_evidenze_esterne(qapp: QApplication, tmp_path: Path) -> None:
+    from certool.ui.conformity_view import EXTERNAL_FILTER
+
+    window = MainWindow()
+    _open(window, tmp_path, make_cert().public_bytes(PEM))
+    view = window._detail.conformity
+    view.filter.setCurrentIndex(EXTERNAL_FILTER)
+    ids = view.shown_ids()
+    assert ids and all(i.startswith("I-") for i in ids)
+    assert "I-01" in ids and "I-08" not in ids  # I-08 non si applica senza QcIdentMethod
+    view.table.selectRow(0)
+    assert "Servirebbe" in view.details.toPlainText() or "servirebbe" in view.details.toPlainText()

@@ -5,14 +5,15 @@ non si può valutare dal certificato (allora NOT_ASSESSABLE, con i dati che serv
 """
 
 import re
-from collections.abc import Callable
 from urllib.parse import urlsplit
 
 from cryptography import x509
 
 from certool.core import der
+from certool.core.conformity import common as k
 from certool.core.conformity import context as c
 from certool.core.conformity import criticality as crit
+from certool.core.conformity.common import check
 from certool.core.conformity.context import CertContext
 from certool.core.conformity.model import (
     Basis,
@@ -23,48 +24,13 @@ from certool.core.conformity.model import (
 )
 from certool.core.oids import oid_text
 
-REGISTRY: dict[str, Callable[[CertContext], Outcome]] = {}
-
-
-def check(
-    check_id: str,
-) -> Callable[[Callable[[CertContext], Outcome]], Callable[[CertContext], Outcome]]:
-    def register(function: Callable[[CertContext], Outcome]) -> Callable[[CertContext], Outcome]:
-        REGISTRY[check_id] = function
-        return function
-
-    return register
-
-
-# --- scorciatoie per costruire gli esiti ---
-
-
-def _pass(found: str, *evidence: str) -> Outcome:
-    return Outcome(Verdict.PASS, found, evidence)
-
-
-def _fail(found: str, *evidence: str, basis: Basis | None = None) -> Outcome:
-    return Outcome(Verdict.FAIL, found, evidence, basis=basis)
-
-
-def _warn(found: str, *evidence: str, basis: Basis | None = None) -> Outcome:
-    return Outcome(Verdict.WARN, found, evidence, basis=basis)
-
-
-def _info(found: str, *evidence: str) -> Outcome:
-    return Outcome(Verdict.INFO, found, evidence)
-
-
-def _na(reason: str) -> Outcome:
-    return Outcome(Verdict.NOT_APPLICABLE, reason)
-
-
-def _unassessable(found: str, *needs: str) -> Outcome:
-    return Outcome(Verdict.NOT_ASSESSABLE, found, needs=needs)
-
-
-def _names(oids: list[str]) -> str:
-    return ", ".join(oid_text(o) for o in oids)
+_pass = k.passed
+_fail = k.failed
+_warn = k.warned
+_info = k.informed
+_na = k.not_applicable
+_unassessable = k.unassessable
+_names = k.names
 
 
 # --- A. Profilazione ---

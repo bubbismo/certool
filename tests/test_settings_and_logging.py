@@ -64,7 +64,7 @@ def test_salvataggio_e_rilettura(tmp_path: Path) -> None:
     assert saved["dark_theme"] is True and saved["warning_days"] == 60
     assert set(saved) == {
         "dark_theme", "warning_days", "etsi_edition", "etsi_expected_qualified", "etsi_ca_crl",
-        "etsi_ca_ocsp", "etsi_subject", "etsi_policy_map",
+        "etsi_ca_ocsp", "etsi_subject", "etsi_policy_map", "etsi_cps_delay_hours",
     }  # fmt: skip
     assert "password" not in path.read_text(encoding="utf-8").lower()
 
