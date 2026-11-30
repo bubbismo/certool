@@ -63,6 +63,18 @@ OID_NAMES: dict[str, str] = {
     "1.3.6.1.4.1.311.21.10": "Microsoft: applicationPolicies",
     "1.3.6.1.4.1.311.21.1": "Microsoft: caVersion",
     "1.2.840.113549.1.9.15": "smimeCapabilities",
+    # Curve ellittiche e algoritmi a curva
+    "1.2.840.10045.3.1.7": "prime256v1 / secp256r1 (NIST P-256)",
+    "1.3.132.0.34": "secp384r1 (NIST P-384)",
+    "1.3.132.0.35": "secp521r1 (NIST P-521)",
+    "1.3.132.0.10": "secp256k1",
+    "1.3.36.3.3.2.8.1.1.7": "brainpoolP256r1",
+    "1.3.36.3.3.2.8.1.1.11": "brainpoolP384r1",
+    "1.3.36.3.3.2.8.1.1.13": "brainpoolP512r1",
+    "1.3.101.110": "X25519",
+    "1.3.101.111": "X448",
+    "1.3.101.112": "Ed25519",
+    "1.3.101.113": "Ed448",
     # Usi estesi della chiave
     "1.3.6.1.4.1.311.10.3.12": "Microsoft: documentSigning",
     "1.2.840.113583.1.1.5": "Adobe: pdfSigning",

@@ -234,7 +234,7 @@ class MainWindow(QMainWindow):
             action.setEnabled(False)
         self._rewrite_action.setEnabled(False)
         self._stack.setCurrentIndex(1)
-        self._detail.show_csr(info, inspection.details)
+        self._detail.show_csr(info, inspection.details, inspection.asn1)
 
     def _show_result(self, result: InspectionResult) -> None:
         self._result = result
@@ -347,4 +347,5 @@ class MainWindow(QMainWindow):
             self._result.expiry[row],
             self._chain_text(row),
             self._result.details[row],
+            self._result.asn1[row],
         )

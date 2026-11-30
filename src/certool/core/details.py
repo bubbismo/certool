@@ -10,6 +10,7 @@ from cryptography.hazmat.primitives.asymmetric import dsa, ec, ed448, ed25519, r
 from cryptography.hazmat.primitives.asymmetric.types import PublicKeyTypes
 
 from certool.core import der
+from certool.core.asn1_dump import dump_der
 from certool.core.certificate import describe_key
 from certool.core.csr import describe_csr
 from certool.core.extensions import describe_extensions
@@ -205,3 +206,103 @@ def csr_tree(csr: x509.CertificateSigningRequest) -> tuple[DetailNode, ...]:
     )
     nodes.append(DetailNode("Impronta SHA-256 della richiesta", info.sha256))
     return tuple(nodes)
+
+
+# --- ASN.1 completo ---
+
+
+def _named(
+    node: DetailNode, name: str, children: tuple[DetailNode, ...] | None = None
+) -> DetailNode:
+    """Aggiunge il nome del campo X.509 all'etichetta, prima delle informazioni di posizione."""
+    head, sep, meta = node.label.partition("  [@")
+    label = f"{head} — {name}{sep}{meta}"
+    return DetailNode(label, node.value, node.children if children is None else children)
+
+
+def _name_children(
+    children: tuple[DetailNode, ...], names: list[str], context: dict[str, str]
+) -> tuple[DetailNode, ...]:
+    """Dà un nome ai figli: per posizione, e per tag contestuale ([n]) tramite `context`."""
+    result = []
+    positional = iter(names)
+    for child in children:
+        tag = child.label.split(" ", 1)[0]
+        if tag in context:
+            result.append(_named(child, context[tag]))
+        else:
+            name = next(positional, None)
+            result.append(_named(child, name) if name else child)
+    return tuple(result)
+
+
+def _name_extensions(wrapper: DetailNode) -> DetailNode:
+    """Nell'elemento [3] delle estensioni, indica per ognuna il suo nome."""
+    sequence = wrapper.children[0] if wrapper.children else None
+    if sequence is None:
+        return wrapper
+    named = []
+    for ext in sequence.children:
+        oid_node = ext.children[0] if ext.children else None
+        label = (
+            f"extension {oid_node.value}" if oid_node and oid_node.label.startswith("OID") else ""
+        )
+        named.append(_named(ext, label) if label else ext)
+    return _named(
+        wrapper, "extensions", (DetailNode(sequence.label, sequence.value, tuple(named)),)
+    )
+
+
+def _name_tbs(tbs: DetailNode) -> DetailNode:
+    children = _name_children(
+        tbs.children,
+        ["serialNumber", "signature", "issuer", "validity", "subject", "subjectPublicKeyInfo"],
+        {"[0]": "version", "[1]": "issuerUniqueID", "[2]": "subjectUniqueID"},
+    )
+    result = []
+    for child in children:
+        if " — subjectPublicKeyInfo" in child.label:
+            kids = _name_children(child.children, ["algorithm", "subjectPublicKey"], {})
+            child = DetailNode(child.label, child.value, kids)
+        elif " — validity" in child.label:
+            kids = _name_children(child.children, ["notBefore", "notAfter"], {})
+            child = DetailNode(child.label, child.value, kids)
+        elif child.label.startswith("[3]"):
+            child = _name_extensions(child)
+        result.append(child)
+    return _named(tbs, "tbsCertificate", tuple(result))
+
+
+def certificate_asn1(cert: x509.Certificate) -> tuple[DetailNode, ...]:
+    """L'intero certificato in ASN.1, con posizioni, lunghezze e i nomi dei campi X.509."""
+    nodes = dump_der(cert.public_bytes(serialization.Encoding.DER), full=True)
+    root = nodes[0]
+    if len(root.children) != 3:
+        return nodes
+    tbs, algorithm, signature = root.children
+    named = (
+        _name_tbs(tbs),
+        _named(algorithm, "signatureAlgorithm"),
+        _named(signature, "signatureValue"),
+    )
+    return (DetailNode(root.label, root.value, named),)
+
+
+def csr_asn1(csr: x509.CertificateSigningRequest) -> tuple[DetailNode, ...]:
+    """L'intera CSR in ASN.1, con posizioni, lunghezze e i nomi dei campi PKCS#10."""
+    nodes = dump_der(csr.public_bytes(serialization.Encoding.DER), full=True)
+    root = nodes[0]
+    if len(root.children) != 3:
+        return nodes
+    info, algorithm, signature = root.children
+    info_children = _name_children(
+        info.children,
+        ["version", "subject", "subjectPKInfo"],
+        {"[0]": "attributes"},
+    )
+    named = (
+        _named(info, "certificationRequestInfo", info_children),
+        _named(algorithm, "signatureAlgorithm"),
+        _named(signature, "signature"),
+    )
+    return (DetailNode(root.label, root.value, named),)

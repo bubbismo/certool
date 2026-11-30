@@ -14,14 +14,17 @@ class DetailPanel(QTabWidget):
         self.summary = CertDetailView()
         self.tree = DetailTreeView()
         self.text = DetailTextView()
+        self.asn1 = DetailTreeView(expand_depth=2)
         self.addTab(self.summary, "Riepilogo")
         self.addTab(self.tree, "Tutti i campi")
         self.addTab(self.text, "Testo")
+        self.addTab(self.asn1, "ASN.1")
 
     def clear(self) -> None:
         self.summary.clear()
         self.tree.clear()
         self.text.clear()
+        self.asn1.clear()
 
     def show_certificate(
         self,
@@ -29,14 +32,19 @@ class DetailPanel(QTabWidget):
         expiry: ExpiryInfo,
         chain_text: str | None,
         nodes: tuple[DetailNode, ...],
+        asn1: tuple[DetailNode, ...],
     ) -> None:
         self.summary.show_certificate(info, expiry, chain_text)
         self.tree.set_nodes(nodes)
+        self.asn1.set_nodes(asn1)
         self.text.set_nodes(nodes, _file_stem(info))
 
-    def show_csr(self, info: CsrInfo, nodes: tuple[DetailNode, ...]) -> None:
+    def show_csr(
+        self, info: CsrInfo, nodes: tuple[DetailNode, ...], asn1: tuple[DetailNode, ...]
+    ) -> None:
         self.summary.show_csr(info)
         self.tree.set_nodes(nodes)
+        self.asn1.set_nodes(asn1)
         self.text.set_nodes(nodes, "richiesta")
 
 

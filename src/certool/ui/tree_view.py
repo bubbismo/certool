@@ -40,8 +40,11 @@ def _matches(item: QTreeWidgetItem, text: str) -> bool:
 
 
 class DetailTreeView(QWidget):
-    def __init__(self) -> None:
+    def __init__(self, expand_depth: int = 0) -> None:
+        """`expand_depth`: quanti livelli sono aperti di partenza (0 = solo il primo)."""
         super().__init__()
+        self._expand_depth = expand_depth
+        self._nodes: tuple[DetailNode, ...] = ()
         layout = QVBoxLayout(self)
 
         bar = QHBoxLayout()
@@ -53,9 +56,12 @@ class DetailTreeView(QWidget):
         expand.clicked.connect(self._expand_all)
         collapse = QPushButton("Comprimi")
         collapse.clicked.connect(self._collapse)
+        copy_all = QPushButton("Copia tutto")
+        copy_all.clicked.connect(self.copy_all)
         bar.addWidget(self._filter)
         bar.addWidget(expand)
         bar.addWidget(collapse)
+        bar.addWidget(copy_all)
         layout.addLayout(bar)
 
         self._tree = QTreeWidget()
@@ -80,13 +86,15 @@ class DetailTreeView(QWidget):
     def set_nodes(self, nodes: tuple[DetailNode, ...]) -> None:
         self._filter.clear()
         self._tree.clear()
+        self._nodes = nodes
         for node in nodes:
             self._tree.addTopLevelItem(_build_item(node))
-        self._tree.expandToDepth(0)
+        self._tree.expandToDepth(self._expand_depth)
 
     def clear(self) -> None:
         self._filter.clear()
         self._tree.clear()
+        self._nodes = ()
 
     def top_level_labels(self) -> list[str]:
         return [item.text(0) for item in self._top_items()]
@@ -100,7 +108,7 @@ class DetailTreeView(QWidget):
 
     def _collapse(self) -> None:
         self._tree.collapseAll()
-        self._tree.expandToDepth(0)
+        self._tree.expandToDepth(self._expand_depth)
 
     # --- filtro ---
 
@@ -109,7 +117,7 @@ class DetailTreeView(QWidget):
         for item in self._top_items():
             self._filter_item(item, needle, ancestor_match=False)
         if not needle:
-            self._tree.expandToDepth(0)
+            self._tree.expandToDepth(self._expand_depth)
 
     def _filter_item(self, item: QTreeWidgetItem, needle: str, ancestor_match: bool) -> bool:
         """Mostra `item` se lui, un suo antenato o un discendente corrisponde. True se visibile."""
@@ -133,6 +141,10 @@ class DetailTreeView(QWidget):
 
     def _selected(self) -> list[QTreeWidgetItem]:
         return [i for i in self._tree.selectedItems() if not i.isHidden()]
+
+    def copy_all(self) -> None:
+        """Copia l'intero albero come testo con i rientri."""
+        QGuiApplication.clipboard().setText("\n".join(flatten_nodes(self._nodes)))
 
     def copy_values(self) -> None:
         """Copia i valori degli elementi selezionati (uno per riga)."""

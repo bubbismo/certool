@@ -13,10 +13,15 @@ TAG_SEQUENCE = 0x30
 class Tlv:
     tag: int
     value: bytes
+    offset: int = 0  # posizione del primo byte (il tag) nei dati complessivi
+    header_length: int = 0  # byte occupati da tag e lunghezza
 
 
-def _read_tlv(data: bytes, offset: int) -> tuple[Tlv, int] | None:
-    """Legge un TLV a `offset`. Restituisce (tlv, offset successivo) o None se malformato."""
+def _read_tlv(data: bytes, offset: int, base: int = 0) -> tuple[Tlv, int] | None:
+    """Legge un TLV a `offset`. Restituisce (tlv, offset successivo) o None se malformato.
+
+    `base` è la posizione di `data` nei dati complessivi, per calcolare `Tlv.offset`.
+    """
     if offset + 2 > len(data):
         return None
     tag = data[offset]
@@ -33,7 +38,7 @@ def _read_tlv(data: bytes, offset: int) -> tuple[Tlv, int] | None:
     end = pos + length
     if end > len(data):
         return None
-    return Tlv(tag, data[pos:end]), end
+    return Tlv(tag, data[pos:end], base + offset, pos - offset), end
 
 
 def parse_single(data: bytes) -> Tlv | None:
@@ -89,12 +94,15 @@ def encode_tlv(tag: int, value: bytes) -> bytes:
     return header + value
 
 
-def parse_all(data: bytes) -> list[Tlv] | None:
-    """Tutti i TLV consecutivi in `data`, oppure None se non sono ben formati."""
+def parse_all(data: bytes, base: int = 0) -> list[Tlv] | None:
+    """Tutti i TLV consecutivi in `data`, oppure None se non sono ben formati.
+
+    `base` è la posizione di `data` nei dati complessivi (per `Tlv.offset`).
+    """
     items: list[Tlv] = []
     offset = 0
     while offset < len(data):
-        result = _read_tlv(data, offset)
+        result = _read_tlv(data, offset, base)
         if result is None:
             return None
         items.append(result[0])
