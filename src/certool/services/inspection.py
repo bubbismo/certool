@@ -1,5 +1,6 @@
 """Caso d'uso: aprire un file e ispezionarne i certificati."""
 
+import logging
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
@@ -18,6 +19,8 @@ from certool.core.verification import (
     verify_chain,
 )
 from certool.infrastructure.files import read_file
+
+log = logging.getLogger("certool.services.inspection")
 
 
 @dataclass(frozen=True)
@@ -93,6 +96,7 @@ def _build(
     **extra: object,
 ) -> InspectionResult:
     infos = tuple(describe_certificate(c) for c in certs)
+    log.info("Aperto un file %s con %d certificati", source_format, len(certs))
     return InspectionResult(
         file_name=file_name,
         source_format=source_format,

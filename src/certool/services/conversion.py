@@ -1,10 +1,13 @@
 """Caso d'uso: convertire un file tra PEM, DER e Base64."""
 
+import logging
 from dataclasses import dataclass
 from pathlib import Path
 
 from certool.core.conversion import ConversionError, ConvertFormat, parse_input, render
 from certool.infrastructure.files import read_file, write_file
+
+log = logging.getLogger("certool.services.conversion")
 
 _LABEL_NAMES = {
     "CERTIFICATE": "Certificato",
@@ -57,6 +60,7 @@ def convert_file(source: Path, target: ConvertFormat, destination: Path) -> None
         raise ConversionError("Scegli un nome diverso da quello del file originale.")
     parsed = parse_input(read_file(source))
     write_file(destination, render(parsed.objects, target))
+    log.info("Convertito un file da %s a %s", parsed.fmt.value, target.value)
 
 
 def suggested_name(source: Path, target: ConvertFormat) -> str:

@@ -1,5 +1,6 @@
 """Caso d'uso: generare una nuova chiave privata e la relativa CSR."""
 
+import logging
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -26,6 +27,8 @@ from certool.core.errors import CerToolError
 from certool.core.export import OutputFormat, serialize_private_key
 from certool.core.models import CsrInfo
 from certool.infrastructure.files import write_file
+
+log = logging.getLogger("certool.services.csr")
 
 __all__ = [
     "EXTENDED_KEY_USAGES",
@@ -95,6 +98,11 @@ def generate_key_and_csr(
         if not key_existed:
             key_path.unlink(missing_ok=True)
         raise
+    log.info(
+        "Generata una chiave %s e la CSR (chiave %s)",
+        algorithm.value,
+        "cifrata" if key_password else "in chiaro",
+    )
     return GenerationResult(
         key_path=key_path,
         csr_path=csr_path,

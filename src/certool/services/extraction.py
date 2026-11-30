@@ -5,6 +5,7 @@ sorgente viene riletto al momento dell'estrazione e la chiave vive solo durante
 la chiamata. Viene scritta solo se l'utente lo chiede esplicitamente.
 """
 
+import logging
 from dataclasses import dataclass
 from enum import Enum
 from pathlib import Path
@@ -24,6 +25,8 @@ from certool.core.export import (
 from certool.core.pkcs12 import load_pkcs12, looks_like_pkcs12
 from certool.infrastructure.files import read_file, write_file
 from certool.services.inspection import InspectionResult
+
+log = logging.getLogger("certool.services.extraction")
 
 
 class ExtractItem(Enum):
@@ -86,6 +89,14 @@ def extract_to_file(
         certs = load_certificates(data)
         ca_certs = certs[1:]
     write_file(destination, _render(request, certs, ca_certs, key))
+    log.info(
+        "Estratto %s in %s%s",
+        request.item.value,
+        request.fmt.value,
+        " (chiave cifrata)"
+        if request.item is ExtractItem.PRIVATE_KEY and request.key_password
+        else "",
+    )
 
 
 def _render(

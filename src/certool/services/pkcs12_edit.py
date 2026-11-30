@@ -1,5 +1,6 @@
 """Caso d'uso: salvare una copia di un P12 con nuova password e/o algoritmi moderni."""
 
+import logging
 from pathlib import Path
 
 from cryptography.hazmat.primitives import serialization
@@ -14,6 +15,8 @@ from certool.core.pkcs12 import (
 )
 from certool.core.pkcs12_info import Pkcs12Protection, analyze_protection
 from certool.infrastructure.files import read_file, write_file
+
+log = logging.getLogger("certool.services.pkcs12")
 
 
 class Pkcs12VerificationError(CerToolError):
@@ -67,4 +70,9 @@ def save_bundle(
             "Nessun file scritto."
         )
     write_file(destination, new_bytes)
-    return analyze_protection(new_bytes)
+    protection = analyze_protection(new_bytes)
+    log.info(
+        "Scritto un P12 (cifratura %s)",
+        "obsoleta" if protection is None or protection.legacy else "moderna",
+    )
+    return protection

@@ -1,3 +1,4 @@
+from dataclasses import replace
 from pathlib import Path
 
 from PySide6.QtCore import Qt
@@ -5,6 +6,7 @@ from PySide6.QtGui import QAction, QBrush, QColor, QDragEnterEvent, QDropEvent, 
 from PySide6.QtWidgets import (
     QApplication,
     QFileDialog,
+    QInputDialog,
     QLabel,
     QListWidget,
     QMainWindow,
@@ -15,11 +17,20 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from certool import __version__
 from certool.services.csr import CsrInspection, inspect_csr_file, is_csr_file
 from certool.services.errors import CerToolError, Pkcs12PasswordError, Pkcs12PasswordRequiredError
 from certool.services.extraction import ExtractItem, available_items
 from certool.services.inspection import InspectionResult, inspect_file
 from certool.services.models import LinkStatus
+from certool.services.settings import (
+    MAX_WARNING_DAYS,
+    MIN_WARNING_DAYS,
+    Settings,
+    data_directory,
+    load_settings,
+    save_settings,
+)
 from certool.ui.cert_detail_view import expiry_color
 from certool.ui.convert_flow import run_convert
 from certool.ui.csr_flow import run_generate
@@ -36,6 +47,7 @@ FILE_FILTER = "Certificati e chiavi (*.p12 *.pfx *.pem *.crt *.cer *.der);;Tutti
 class MainWindow(QMainWindow):
     def __init__(self) -> None:
         super().__init__()
+        self._settings = load_settings()
         self.setWindowTitle("CerTool")
         self.resize(1000, 680)
         self.setAcceptDrops(True)
@@ -51,7 +63,8 @@ class MainWindow(QMainWindow):
         self._chain.currentRowChanged.connect(self._show_selected)
         left = QWidget()
         left_layout = QVBoxLayout(left)
-        left_layout.addWidget(QLabel("<b>Certificati nel file</b>"))
+        self._list_title = QLabel("<b>Certificati nel file</b>")
+        left_layout.addWidget(self._list_title)
         left_layout.addWidget(self._chain)
         left_layout.addWidget(self._summary)
         self._detail = DetailPanel()
@@ -99,14 +112,57 @@ class MainWindow(QMainWindow):
         file_menu.addSeparator()
         file_menu.addAction("Esci", self.close)
 
+        view_menu = self.menuBar().addMenu("Visualizza")
         toggle = QAction("Tema scuro", self, checkable=True)
+        toggle.setChecked(self._settings.dark_theme)
         toggle.toggled.connect(self._set_dark)
-        self.menuBar().addMenu("Visualizza").addAction(toggle)
+        view_menu.addAction(toggle)
+        view_menu.addAction("Soglia di scadenza imminente...", self._set_warning_days)
+
+        help_menu = self.menuBar().addMenu("?")
+        help_menu.addAction("Informazioni su CerTool", self._about)
 
     def _set_dark(self, dark: bool) -> None:
         app = QApplication.instance()
         if isinstance(app, QApplication):
             apply_theme(app, dark)
+        self._save_settings(replace(self._settings, dark_theme=dark))
+
+    def _save_settings(self, settings: Settings) -> None:
+        self._settings = settings
+        save_settings(
+            settings
+        )  # se non è possibile salvare, l'impostazione vale solo per la sessione
+
+    def _set_warning_days(self) -> None:
+        days, accepted = QInputDialog.getInt(
+            self,
+            "Soglia di scadenza imminente",
+            "Avvisa quando mancano al massimo questi giorni alla scadenza:",
+            self._settings.warning_days,
+            MIN_WARNING_DAYS,
+            MAX_WARNING_DAYS,
+        )
+        if not accepted or days == self._settings.warning_days:
+            return
+        self._save_settings(replace(self._settings, warning_days=days))
+        if self._result is not None and self._source is not None:  # ricalcola il file aperto
+            path, password = self._source
+            try:
+                self._show_result(inspect_file(path, password, warning_days=days))
+            except CerToolError as exc:
+                QMessageBox.warning(self, "Impossibile riaprire il file", str(exc))
+
+    def _about(self) -> None:
+        QMessageBox.about(
+            self,
+            "Informazioni su CerTool",
+            f"<b>CerTool {__version__}</b><br>"
+            "Gestione di certificati e chiavi, tutto in locale.<br><br>"
+            "Nessun dato lascia il computer e non c'è telemetria.<br>"
+            "Password e chiavi non vengono mai scritte nei log.<br><br>"
+            f"Log e impostazioni:<br>{data_directory()}",
+        )
 
     # --- apertura file ---
 
@@ -132,7 +188,7 @@ class MainWindow(QMainWindow):
         error: str | None = None
         while True:
             try:
-                result = inspect_file(path, password)
+                result = inspect_file(path, password, warning_days=self._settings.warning_days)
             except Pkcs12PasswordRequiredError:
                 pass
             except Pkcs12PasswordError as exc:
@@ -164,6 +220,7 @@ class MainWindow(QMainWindow):
         self.setWindowTitle(f"CerTool - {inspection.file_name}")
         info = inspection.info
         self._chain.clear()
+        self._list_title.setText("<b>Richiesta nel file</b>")
         cn = next((a.value for a in info.subject_attributes if a.label == "commonName"), None)
         self._chain.addItem(f"CSR: {cn or info.subject}")
         valid = "valida ✔" if info.signature_valid else "NON valida ✘"
@@ -183,6 +240,7 @@ class MainWindow(QMainWindow):
         self._result = result
         self.setWindowTitle(f"CerTool - {result.file_name}")
         self._chain.clear()
+        self._list_title.setText("<b>Certificati nel file</b>")
         for i in range(len(result.certificates)):
             self._chain.addItem(self._display_name(i))
             self._chain.item(i).setForeground(QBrush(QColor(expiry_color(result.expiry[i]))))
@@ -238,7 +296,9 @@ class MainWindow(QMainWindow):
         answer = QMessageBox.question(self, "Aprire il P12?", "Vuoi aprire subito il P12 creato?")
         if answer == QMessageBox.StandardButton.Yes:
             self._source = (path, password)
-            self._show_result(inspect_file(path, password))
+            self._show_result(
+                inspect_file(path, password, warning_days=self._settings.warning_days)
+            )
 
     def _rewrite(self) -> None:
         if self._result is None or self._source is None:
@@ -248,7 +308,9 @@ class MainWindow(QMainWindow):
         if written is not None and written[0].resolve() == path.resolve():
             # Il file aperto è stato sostituito: ricarica con la nuova password
             self._source = (path, written[1])
-            self._show_result(inspect_file(path, written[1]))
+            self._show_result(
+                inspect_file(path, written[1], warning_days=self._settings.warning_days)
+            )
 
     def _extract(self, item: ExtractItem) -> None:
         if self._result is None or self._source is None:

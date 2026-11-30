@@ -1,6 +1,25 @@
 ﻿# CerTool
 
-App desktop (Windows) per gestire certificati e chiavi in locale. Vedi [docs/requisiti.md](docs/requisiti.md) e [docs/piano.md](docs/piano.md).
+App desktop per Windows che gestisce certificati e chiavi **in locale**, al posto delle operazioni a riga di comando con OpenSSL. Pensata per il lavoro quotidiano in ambito QTSP.
+
+- Un solo eseguibile da lanciare con doppio clic: nessuna installazione, nessun permesso di amministratore.
+- Python, PySide6 (interfaccia, tema chiaro e scuro) e `cryptography` usata direttamente, senza chiamare OpenSSL.
+- Nessuna telemetria e nessuna connessione di rete. Chiavi, certificati e password non lasciano mai il computer.
+
+Documenti: [requisiti](docs/requisiti.md) · [piano di sviluppo](docs/piano.md).
+
+## Cosa sa fare
+
+| Area | Funzioni |
+|---|---|
+| **Aprire** | P12/PFX (anche vecchi, con RC2 e 3DES), PEM, DER, CRT, CER, Base64, CSR. Si può trascinare il file sulla finestra. |
+| **Ispezionare** | Soggetto, emittente, seriale, validità, algoritmo di firma, chiave, impronte SHA-1 e SHA-256, catena. Scheda "Tutti i campi" ad albero con filtro e copia dei valori, e scheda "Testo". |
+| **Estensioni** | Key usage, EKU, SAN, basic constraints, SKI/AKI, policy, CRL, AIA, QCStatements (ETSI/eIDAS, PSD2), name constraints e altre. Le sconosciute si mostrano decodificate in modo generico, con il DER in esadecimale. |
+| **Verificare** | Giorni alla scadenza con colori (soglia configurabile), accoppiamento chiave/certificato, firme lungo la catena. |
+| **Estrarre** | Certificato, chiave pubblica, chiave privata (cifrata o no, su richiesta) e catena CA, in PEM o DER. |
+| **Convertire** | PEM, DER e Base64 per certificati, chiavi e CSR. Le chiavi cifrate restano cifrate. |
+| **P12** | Cambio password, ricifratura con algoritmi moderni, creazione da chiave, certificato e catena. |
+| **CSR** | Generazione di chiave (RSA 2048/3072/4096, EC P-256/384/521) e CSR con soggetto, SAN, key usage, EKU, policy, estensioni personalizzate e attributi. Lettura di CSR esistenti. |
 
 ## Avvio per sviluppo
 
@@ -20,12 +39,48 @@ python -m venv .venv
 .\.venv\Scripts\mypy
 ```
 
+I test usano solo certificati, chiavi e P12 generati al volo, mai materiale reale. Alcuni test confrontano i risultati con la riga di comando `openssl` se è presente (per esempio per creare un P12 con RC2); se manca vengono saltati.
+
 ## Build
 
 ```powershell
 .\scripts\build.ps1
 ```
 
-Produce `dist\CerTool.exe` (circa 35 MB): eseguibile unico, da lanciare con doppio clic, senza installazione né permessi di amministratore. Non è versionato.
+Produce `dist\CerTool.exe` (circa 40 MB): eseguibile unico, non versionato. L'icona (`assets\icon.ico`) si rigenera con `.\.venv\Scripts\python scripts\make_icon.py`.
 
 Note: al primo avvio l'exe si decomprime in una cartella temporanea dell'utente, quindi parte con qualche secondo di ritardo. Alcuni antivirus aziendali possono segnalare gli exe PyInstaller; in tal caso si valuta la modalità `--onedir`.
+
+## Struttura del codice
+
+```
+src/certool/
+  core/            logica crittografica e di parsing, senza interfaccia grafica
+  services/        i casi d'uso (aprire, estrarre, convertire, P12, CSR, ...)
+  ui/              solo presentazione (PySide6); parla solo con i servizi
+  infrastructure/  file, impostazioni, log
+tests/             pytest su core, servizi e interfaccia
+docs/              requisiti e piano
+scripts/           build e generazione dell'icona
+```
+
+Le dipendenze vanno in una sola direzione: interfaccia → servizi → core. Un test controlla che il core non importi PySide6 e che l'interfaccia non importi né il core né `cryptography`. Ogni nuova funzione è un caso d'uso nei servizi più una vista nell'interfaccia.
+
+## Sicurezza e privacy
+
+- Tutto avviene in locale. Nessuna chiave, certificato o password passa da servizi online o dalla rete.
+- Le password non finiscono mai nei log, né in file temporanei, né in argomenti di comandi.
+- Le chiavi private non si salvano se non su richiesta esplicita; quando si salvano si propone di cifrarle.
+- I file prodotti vengono scritti in modo atomico (prima un file temporaneo, poi la sostituzione) e un P12 appena creato viene riaperto e confrontato con i dati di partenza prima di essere scritto.
+- **Limite noto:** Python non permette di cancellare con certezza dalla memoria password e chiavi dopo l'uso. L'app tiene la password di un P12 solo finché il file è aperto e riapre il file per ogni estrazione, così la chiave esiste in memoria solo durante l'operazione.
+- **Limite noto:** il controllo di integrità (MAC) dei P12 prodotti usa 2048 iterazioni, valore fissato dalla libreria. Scegliere password lunghe e casuali.
+- La verifica dello stato di revoca (OCSP e CRL) è prevista come ultima fetta del piano e sarà l'unica funzione che usa la rete: solo su richiesta esplicita dell'utente e solo verso gli URL scritti nel certificato.
+
+## Log e impostazioni
+
+L'app scrive due piccoli file in `%LOCALAPPDATA%\CerTool`:
+
+- `certool.log`: eventi generici (tipo di operazione, formato, numero di certificati) e, per gli errori imprevisti, solo il tipo dell'eccezione e le righe di codice coinvolte. **Mai** password, chiavi, contenuto dei certificati, nomi o percorsi dei file. Ruota da solo (circa 256 KB, 2 copie).
+- `settings.json`: tema scuro e soglia di scadenza imminente (giorni).
+
+Con la variabile d'ambiente `CERTOOL_HOME` si sceglie un'altra cartella, per esempio per usare l'app da una chiavetta senza lasciare tracce sul computer.

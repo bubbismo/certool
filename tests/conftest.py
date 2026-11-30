@@ -35,3 +35,11 @@ def _fast_kdf(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch) -
     """Riduce le iterazioni PBKDF2 dei P12 nei test (600.000 rallentano molto la suite)."""
     if request.node.get_closest_marker("real_kdf") is None:
         monkeypatch.setattr("certool.core.pkcs12.MODERN_ITERATIONS", 1000)
+
+
+@pytest.fixture(autouse=True)
+def _isolated_app_data(
+    tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """I test non devono mai leggere o scrivere i log e le impostazioni reali dell'utente."""
+    monkeypatch.setenv("CERTOOL_HOME", str(tmp_path_factory.mktemp("appdata")))
