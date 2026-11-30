@@ -54,7 +54,7 @@ def _open(window: MainWindow, tmp_path: Path, cert_pem: bytes, name: str = "c.pe
 
 def test_impostazioni_predefinite_e_configurazione() -> None:
     config = config_from_settings(Settings())
-    assert config.edition_basis is EditionBasis.B04
+    assert config.edition_basis is EditionBasis.REGULATION
     assert config.expected_qualified and config.ca_supports_crl and config.ca_supports_ocsp
     assert config.subject_override is None and config.policy_map == ()
 
@@ -91,7 +91,7 @@ def test_valori_non_validi_nel_file_tornano_ai_predefiniti(tmp_path: Path) -> No
         encoding="utf-8",
     )
     loaded = load_settings(path)
-    assert loaded.etsi_edition == "B04" and loaded.etsi_subject == "auto"
+    assert loaded.etsi_edition == "regolamento" and loaded.etsi_subject == "auto"
     assert loaded.etsi_expected_qualified is True
     assert loaded.etsi_policy_map == {"1.2.4": "QCP-n"}
     path.write_text(json.dumps({"etsi_policy_map": [1, 2]}), encoding="utf-8")
@@ -121,7 +121,10 @@ def test_servizio_valuta_da_der_e_scrive_il_rapporto(tmp_path: Path) -> None:
     assert report.count(Verdict.FAIL) >= 1
     text = report_text(report)
     assert text.startswith("Verifica di conformità ETSI EN 319 412")
-    assert "[C-05] NON CONFORME" in text and "Norma: EN 319 412-2 V2.4.1" in text
+    assert (
+        "[C-05] NON CONFORME" in text
+        and "Norma: ETSI EN 319 412-2 V2.4.1 – Certificate profile for natural persons" in text
+    )
     assert "[C-02] CONFORME" in text
     problems = report_text(report, only_problems=True)
     assert "[C-05]" in problems and "[C-02]" not in problems
@@ -203,7 +206,7 @@ def test_cambiando_le_opzioni_il_rapporto_si_ricalcola(
     assert window._settings.etsi_edition == "entrambe"
     view = window._detail.conformity
     view.filter.setCurrentIndex(8)
-    assert view.shown_ids().count("E-04") == 2  # B04 e ultima, affiancate
+    assert view.shown_ids().count("E-04") == 2  # Regolamento e ultima edizione, affiancate
     assert load_settings().etsi_edition == "entrambe"  # salvato
 
 
@@ -256,3 +259,30 @@ def test_salvataggio_del_rapporto_dalla_scheda(
     monkeypatch.setattr(QMessageBox, "warning", lambda parent, title, text: seen.append(title))
     window._detail.conformity._save()
     assert seen == ["Impossibile salvare"]
+
+
+def test_vecchia_etichetta_interna_nelle_impostazioni_si_riconduce(tmp_path: Path) -> None:
+    path = tmp_path / "s.json"
+    path.write_text(json.dumps({"etsi_edition": "B04"}), encoding="utf-8")
+    assert load_settings(path).etsi_edition == "regolamento"
+
+
+def test_descrizione_delle_edizioni_e_rapporto_con_i_titoli_estesi() -> None:
+    from certool.services.conformity import edition_description
+
+    for edition, expected in (
+        ("regolamento", "Reg. di esecuzione (UE) 2025/1943"),
+        ("ultima", "ultima edizione ETSI"),
+        ("entrambe", "affiancate"),
+    ):
+        config = config_from_settings(Settings(etsi_edition=edition))
+        assert expected in edition_description(config)
+    report = evaluate_certificate(
+        make_cert().public_bytes(DER), config_from_settings(Settings()), NOW
+    )
+    text = report_text(report)
+    assert "Edizioni: edizioni richiamate dal Reg. di esecuzione (UE) 2025/1943" in text
+    assert (
+        "Fonte: ETSI EN 319 412-5 – Electronic Signatures and Trust Infrastructures (ESI)" in text
+    )
+    assert "B04" not in text

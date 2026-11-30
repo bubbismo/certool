@@ -31,6 +31,7 @@ __all__ = [
     "Finding",
     "Verdict",
     "config_from_settings",
+    "edition_description",
     "evaluate_certificate",
     "format_policy_map",
     "parse_policy_map",
@@ -38,9 +39,25 @@ __all__ = [
     "save_report",
 ]
 
-_EDITION = {"B04": EditionBasis.B04, "ultima": EditionBasis.LATEST, "entrambe": EditionBasis.BOTH}
+_EDITION = {
+    "regolamento": EditionBasis.REGULATION,
+    "ultima": EditionBasis.LATEST,
+    "entrambe": EditionBasis.BOTH,
+}
 _SUBJECT = {"auto": None, "natural": SubjectKind.NATURAL, "legal": SubjectKind.LEGAL}
 _OID = re.compile(r"\d+(\.\d+)+")
+
+
+_EDITION_TEXT = {
+    EditionBasis.REGULATION: "edizioni richiamate dal Reg. di esecuzione (UE) 2025/1943",
+    EditionBasis.LATEST: "ultima edizione ETSI",
+    EditionBasis.BOTH: "entrambe, affiancate",
+}
+
+
+def edition_description(config: ConformityConfig) -> str:
+    """Come si chiamano, per l'utente, le edizioni scelte."""
+    return _EDITION_TEXT[config.edition_basis]
 
 
 def config_from_settings(settings: Settings) -> ConformityConfig:
@@ -91,7 +108,7 @@ def report_text(report: ConformityReport, *, only_problems: bool = False) -> str
         "Verifica di conformità ETSI EN 319 412",
         f"Catalogo dei controlli: versione {report.catalog_version}; valutazione del "
         f"{report.evaluated_at:%d/%m/%Y %H:%M UTC}",
-        f"Edizioni: {report.config.edition_basis.value}",
+        f"Edizioni: {edition_description(report.config)}",
         f"Certificato: {profile.kind.value}; soggetto: {profile.subject.value} "
         f"(affidabilità {profile.confidence}); qualificato: {'sì' if profile.qualified else 'no'}",
         "Esiti: " + ", ".join(f"{v.value} {report.count(v)}" for v in Verdict),
@@ -113,6 +130,8 @@ def report_text(report: ConformityReport, *, only_problems: bool = False) -> str
             lines.append(f"    eIDAS: {f.eidas}")
         for item in f.evidence:
             lines.append(f"    - {item}")
+        for source in f.sources:
+            lines.append(f"    Fonte: {source.title} ({source.requirement})")
         if f.needs:
             lines.append(f"    Servirebbe: {'; '.join(f.needs)}")
         lines.append("")

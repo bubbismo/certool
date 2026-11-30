@@ -15,7 +15,7 @@ from certool.core.conformity.model import (
     Rule,
 )
 
-CATALOG_VERSION = "0.3"  # versione del documento docs/controlli-etsi.md da cui derivano i dati
+CATALOG_VERSION = "0.6"  # versione del documento docs/controlli-etsi.md da cui derivano i dati
 
 _T = Basis.TEXT
 _D = Basis.DERIVED
@@ -52,7 +52,7 @@ CATALOG: tuple[Rule, ...] = (
          (_r("412-2", "GEN-4.3.1-1"),), _EE),
     Rule("C-03", _C, "keyUsage presente e di uno solo dei tipi A-F della Table 1", Modal.SHALL, _T,
          (_r("412-2", "NAT-4.3.2-1, Table 1"), _r("412-3", "LEG-4.3.1-1, LEG-4.3.1-2")), _EE,
-         b04_note="la NOTE 0 sulla mappatura dei bit (ML-KEM) esiste solo nell'edizione più recente"),
+         reg_note="la NOTE 0 sulla mappatura dei bit (ML-KEM) esiste solo nell'edizione più recente"),
     Rule("C-04", _C, "Tipi A, C o E da preferire per evitare l'uso misto", Modal.SHOULD, _T,
          (_r("412-2", "NAT-4.3.2-1"),), _EE),
     Rule("C-05", _C, "Se valida un impegno su contenuto firmato o sigillato: tipo A, B o F", Modal.SHALL, _D,
@@ -80,8 +80,8 @@ CATALOG: tuple[Rule, ...] = (
     Rule("E-03", _E, "qcStatements non critica", Modal.SHALL_NOT, _T,
          (_r("412-5", "QCS-4.1-02"),), _QC),
     Rule("E-04", _E, "Nessuno statement definito dalla norma ripetuto", Modal.SHALL_NOT, _T,
-         (_r("412-5", "QCS-4.1-02A"),), _QC, in_b04=False,
-         b04_note="requisito presente solo nell'edizione più recente (V2.6.1); non nella V2.5.1 della B04"),
+         (_r("412-5", "QCS-4.1-02A"),), _QC, in_reg=False,
+         reg_note="requisito presente solo nell'ultima edizione (V2.6.1), non in quella richiamata dal Regolamento (V2.5.1)"),
     Rule("E-05", _E, "QcCompliance obbligatorio; QcCClegislation vietato per i QC dell'UE", Modal.SHALL, _T,
          (_r("412-5", "QCS-5-01, Table 2, QCS-4.2.1-01, QCS-4.2.4-01"),), _QC, eidas="Allegato I (a)"),
     Rule("E-06", _E, "QcSSCD presente se la chiave è in QSCD, assente se la policy non è QCP-n-qscd o QCP-l-qscd",

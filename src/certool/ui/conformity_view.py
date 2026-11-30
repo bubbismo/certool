@@ -20,7 +20,13 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from certool.services.conformity import ConformityReport, Finding, Verdict, save_report
+from certool.services.conformity import (
+    ConformityReport,
+    Finding,
+    Verdict,
+    edition_description,
+    save_report,
+)
 from certool.services.errors import CerToolError
 
 _HEADERS = ["ID", "Esito", "Controllo", "Edizione", "Riscontro"]
@@ -65,6 +71,11 @@ def finding_details(finding: Finding) -> str:
         lines += ["", "Elementi del certificato:", *[f"  • {e}" for e in finding.evidence]]
     if finding.needs:
         lines += ["", "Per verificarlo servirebbe:", *[f"  • {n}" for n in finding.needs]]
+    if finding.sources:
+        lines += ["", "Fonti:"]
+        for source in finding.sources:
+            lines.append(f"  • {source.title}")
+            lines.append(f"    requisito: {source.requirement}")
     return "\n".join(lines)
 
 
@@ -132,7 +143,7 @@ class ConformityView(QWidget):
         self.summary.setText(
             f"<b>{profile.kind.value}</b> · soggetto: <b>{profile.subject.value}</b> ({origin}) · "
             f"{'qualificato' if profile.qualified else 'non qualificato'}<br>"
-            f"{counts}<br>Edizioni: {report.config.edition_basis.value} · "
+            f"{counts}<br>Edizioni: {edition_description(report.config)} · "
             f"catalogo v{report.catalog_version}"
         )
         self._fill()

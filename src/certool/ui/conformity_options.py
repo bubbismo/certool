@@ -23,8 +23,8 @@ from certool.services.conformity import (
 from certool.services.settings import Settings
 
 _EDITION_LABELS = {
-    "B04": "B04: le edizioni rese obbligatorie dal Reg. (UE) 2025/1943",
-    "ultima": "Ultime edizioni (stato dell'arte)",
+    "regolamento": "Edizioni richiamate dal Reg. di esecuzione (UE) 2025/1943",
+    "ultima": "Ultima edizione ETSI (stato dell'arte)",
     "entrambe": "Entrambe, affiancate",
 }
 _SUBJECT_LABELS = {

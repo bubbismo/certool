@@ -4,6 +4,8 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from enum import Enum
 
+from certool.core.conformity.sources import Citation
+
 
 class Verdict(Enum):
     PASS = "conforme"
@@ -30,8 +32,8 @@ class Modal(Enum):
 
 
 class EditionBasis(Enum):
-    B04 = "B04"  # edizioni rese obbligatorie dal Reg. (UE) 2025/1943
-    LATEST = "ultima"
+    REGULATION = "regolamento"  # edizioni richiamate dal Reg. di esecuzione (UE) 2025/1943
+    LATEST = "ultima"  # ultima edizione ETSI
     BOTH = "entrambe"
 
 
@@ -64,16 +66,6 @@ class Applies(Enum):
     QUALIFIED = "end-entity qualificato"  # gruppi E/F: solo se qualificato o atteso tale
 
 
-# edizione ultima / edizione B04 di ciascuna norma (docs/controlli-etsi.md, §0.1)
-EDITIONS: dict[str, tuple[str, str]] = {
-    "412-1": ("V1.7.1", "V1.6.1"),
-    "412-2": ("V2.5.1", "V2.4.1"),
-    "412-3": ("V1.4.1", "V1.3.1"),
-    "412-5": ("V2.6.1", "V2.5.1"),
-    "411-1": ("V1.5.1", "V1.5.1"),
-    "411-2": ("V2.6.1", "V2.6.1"),
-}
-
 DEFAULT_EU_EEA_CODES = frozenset(
     {
         "AT", "BE", "BG", "HR", "CY", "CZ", "DK", "EE", "FI", "FR", "DE", "GR", "HU", "IE",
@@ -87,17 +79,10 @@ POLICY_CLASSES = ("QCP-n", "QCP-l", "QCP-n-qscd", "QCP-l-qscd")
 
 @dataclass(frozen=True)
 class Ref:
-    """Riferimento a una norma: sigla (es. «412-2») e identificatori dei requisiti."""
+    """Riferimento a una fonte: sigla breve («412-2») o chiave del registro, e requisiti."""
 
     standard: str
     ids: str
-
-    def text(self, edition: str | None = None) -> str:
-        version = ""
-        if edition is not None and self.standard in EDITIONS:
-            latest, b04 = EDITIONS[self.standard]
-            version = f" {b04 if edition == 'B04' else latest}"
-        return f"EN 319 {self.standard}{version} {self.ids}"
 
 
 @dataclass(frozen=True)
@@ -111,10 +96,10 @@ class Rule:
     basis: Basis
     refs: tuple[Ref, ...]
     applies: Applies = Applies.END_ENTITY
-    in_b04: bool = True
+    in_reg: bool = True  # esiste nell'edizione richiamata dal Reg. 2025/1943
     in_latest: bool = True
     eidas: str = ""  # punto dell'Allegato I/III del Reg. 910/2014 (informativo)
-    b04_note: str = ""  # differenza rispetto all'edizione B04, se c'è
+    reg_note: str = ""  # differenza rispetto all'edizione del Regolamento, se c'è
 
 
 @dataclass(frozen=True)
@@ -139,11 +124,12 @@ class Finding:
     basis: Basis
     modal: Modal
     requirement: str  # norma, edizione e requisito
-    edition: str  # «B04», «ultima» o «B04 e ultima»
+    edition: str  # etichetta leggibile dell'edizione valutata
     found: str
     rationale: str  # testo completo in italiano
     eidas: str = ""
-    b04_note: str = ""
+    reg_note: str = ""
+    sources: tuple[Citation, ...] = ()
     evidence: tuple[str, ...] = ()
     needs: tuple[str, ...] = ()
 
@@ -152,7 +138,7 @@ class Finding:
 class ConformityConfig:
     """Opzioni di valutazione (docs/controlli-etsi.md, §2)."""
 
-    edition_basis: EditionBasis = EditionBasis.B04
+    edition_basis: EditionBasis = EditionBasis.REGULATION
     expected_qualified: bool = True
     ca_supports_crl: bool = True
     ca_supports_ocsp: bool = True

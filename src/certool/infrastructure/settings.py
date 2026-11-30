@@ -17,7 +17,7 @@ class Settings:
     dark_theme: bool = False
     warning_days: int = 30  # soglia per l'avviso di scadenza imminente
     # opzioni della verifica di conformità ETSI (docs/controlli-etsi.md, §2)
-    etsi_edition: str = "B04"  # "B04", "ultima" o "entrambe"
+    etsi_edition: str = "regolamento"  # "regolamento", "ultima" o "entrambe"
     etsi_expected_qualified: bool = True
     etsi_ca_crl: bool = True  # la CA offre CRL
     etsi_ca_ocsp: bool = True  # la CA offre OCSP
@@ -29,13 +29,18 @@ def settings_path() -> Path:
     return app_data_directory() / SETTINGS_FILE_NAME
 
 
-ETSI_EDITIONS = ("B04", "ultima", "entrambe")
+ETSI_EDITIONS = ("regolamento", "ultima", "entrambe")
 ETSI_SUBJECTS = ("auto", "natural", "legal")
 ETSI_CLASSES = ("QCP-n", "QCP-l", "QCP-n-qscd", "QCP-l-qscd")
 
 
 def _choice(value: object, allowed: tuple[str, ...], default: str) -> str:
     return value if isinstance(value, str) and value in allowed else default
+
+
+def _old_edition(value: object) -> object:
+    """Le impostazioni salvate con la vecchia etichetta interna «B04» vengono ricondotte."""
+    return "regolamento" if value == "B04" else value
 
 
 def _flag(value: object, default: bool) -> bool:
@@ -67,7 +72,9 @@ def _sanitize(raw: object) -> Settings:
     return Settings(
         dark_theme=dark if isinstance(dark, bool) else defaults.dark_theme,
         warning_days=days if valid_days else defaults.warning_days,  # type: ignore[arg-type]
-        etsi_edition=_choice(raw.get("etsi_edition"), ETSI_EDITIONS, defaults.etsi_edition),
+        etsi_edition=_choice(
+            _old_edition(raw.get("etsi_edition")), ETSI_EDITIONS, defaults.etsi_edition
+        ),
         etsi_expected_qualified=_flag(
             raw.get("etsi_expected_qualified"), defaults.etsi_expected_qualified
         ),

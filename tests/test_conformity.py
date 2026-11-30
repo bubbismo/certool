@@ -1,5 +1,6 @@
 """Motore di conformità ETSI EN 319 412: profilo, estensioni, QCStatements e policy."""
 
+import re
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 
@@ -19,8 +20,8 @@ from certool.core.conformity import (
     evaluate,
 )
 from certool.core.conformity import engine as engine_module
-from certool.core.conformity.model import EDITIONS
 from certool.core.conformity.rules import REGISTRY
+from certool.core.conformity.sources import ALIASES, SOURCES, source_of
 
 NOW = datetime(2026, 11, 30, 12, 0, tzinfo=UTC)
 ESI4 = "0.4.0.1862.1."
@@ -175,7 +176,7 @@ def test_catalogo_coerente_con_il_codice() -> None:
     for rule in CATALOG:
         assert rule.refs and rule.title
         for ref in rule.refs:
-            assert ref.standard in EDITIONS, (rule.check_id, ref.standard)
+            assert source_of(ref.standard).label, (rule.check_id, ref.standard)
 
 
 # --- il certificato di riferimento è conforme ---
@@ -201,14 +202,17 @@ def test_motivazione_in_italiano_con_norma_ed_edizione() -> None:
     assert isinstance(f.rationale, str)  # type: ignore[attr-defined]
     text = f.rationale  # type: ignore[attr-defined]
     assert text.startswith("[C-05] ")
-    assert "EN 319 412-2 V2.4.1 NAT-4.2.4" not in text  # il riferimento è NAT-4.3.2-2
-    assert "EN 319 412-2 V2.4.1 NAT-4.3.2-2" in text
-    assert "EN 319 412-3 V1.3.1 LEG-4.3.1-3" in text
+    assert "NAT-4.2.4-1" not in text  # il riferimento è NAT-4.3.2-2
+    assert "ETSI EN 319 412-2 V2.4.1 – Certificate profile for natural persons, NAT-4.3.2-2" in text
+    assert "ETSI EN 319 412-3 V1.3.1 – Certificate profile for legal persons, LEG-4.3.1-3" in text
     assert "(shall)" in text and "Base: derivata" in text
     latest = finding(
         make_cert(ku=("digital_signature",)), "C-05", edition_basis=EditionBasis.LATEST
     )
-    assert "EN 319 412-2 V2.5.1 NAT-4.3.2-2" in latest.rationale  # type: ignore[attr-defined]
+    assert (
+        "ETSI EN 319 412-2 V2.5.1 – Certificate profile for natural persons, NAT-4.3.2-2"
+        in latest.rationale
+    )  # type: ignore[attr-defined]
 
 
 # --- profilo ---
@@ -422,20 +426,24 @@ def test_e02_e03_sintassi_e_criticita() -> None:
 def test_e04_dipende_dall_edizione() -> None:
     cert = make_cert(qc=[*GOOD_QC, stmt(ESI4 + "1")])  # QcCompliance ripetuto
     assert verdicts(cert, edition_basis=EditionBasis.LATEST)["E-04"] is V.FAIL
-    b04 = finding(cert, "E-04", edition_basis=EditionBasis.B04)
-    assert b04.verdict is V.INFO  # type: ignore[attr-defined]
-    assert "non è una non conformità" in b04.found  # type: ignore[attr-defined]
-    assert verdicts(make_cert(), edition_basis=EditionBasis.B04)["E-04"] is V.NOT_APPLICABLE
+    regulation = finding(cert, "E-04", edition_basis=EditionBasis.REGULATION)
+    assert regulation.verdict is V.INFO  # type: ignore[attr-defined]
+    assert "non è una non conformità" in regulation.found  # type: ignore[attr-defined]
+    assert "(UE) 2025/1943" in regulation.found  # type: ignore[attr-defined]
+    assert verdicts(make_cert(), edition_basis=EditionBasis.REGULATION)["E-04"] is V.NOT_APPLICABLE
 
 
 def test_edizioni_entrambe_producono_due_righe_solo_dove_differiscono() -> None:
     cert = make_cert(qc=[*GOOD_QC, stmt(ESI4 + "1")])
     report = evaluate(cert, ConformityConfig(edition_basis=EditionBasis.BOTH), NOW)
     e04 = [f for f in report.findings if f.check_id == "E-04"]
-    assert sorted(f.edition for f in e04) == ["B04", "ultima"]
-    assert {f.edition: f.verdict for f in e04} == {"B04": V.INFO, "ultima": V.FAIL}
+    assert sorted(f.edition for f in e04) == ["Reg. 2025/1943", "ultima ed. ETSI"]
+    assert {f.edition: f.verdict for f in e04} == {
+        "Reg. 2025/1943": V.INFO,
+        "ultima ed. ETSI": V.FAIL,
+    }
     c01 = [f for f in report.findings if f.check_id == "C-01"]
-    assert len(c01) == 1 and c01[0].edition == "B04 e ultima"
+    assert len(c01) == 1 and c01[0].edition == "Reg. 2025/1943 e ultima ed."
 
 
 def test_e05_compliance_e_cclegislation() -> None:
@@ -596,7 +604,7 @@ def test_conteggi_e_ordine_del_rapporto() -> None:
     assert ids == [rule.check_id for rule in CATALOG]
     assert sum(report.count(v) for v in Verdict) == len(report.findings)
     assert report.count(V.FAIL) >= 1
-    assert report.catalog_version == "0.3" and report.evaluated_at == NOW
+    assert report.catalog_version == "0.6" and report.evaluated_at == NOW
     assert replace(report.config, expected_qualified=False) != report.config
 
 
@@ -609,3 +617,59 @@ def test_certificato_illeggibile_in_parte_non_solleva() -> None:
     )
     report = evaluate(cert, ConformityConfig(), NOW)
     assert len(report.findings) == len(CATALOG)
+
+
+# --- etichette leggibili (docs/controlli-etsi.md, §0.5) ---
+
+INTERNAL_CODES = re.compile(r"\b(?:[A-E]0\d[a-z]?|B04|A01|C01a|D03a|E01)\b")
+
+
+def test_il_registro_delle_fonti_ha_etichette_e_titoli() -> None:
+    for key, source in SOURCES.items():
+        assert source.key == key and source.label and source.title
+        assert not INTERNAL_CODES.search(source.label + source.title)
+    assert set(ALIASES.values()) <= set(SOURCES)
+    assert SOURCES["ri_2025_1943"].title.startswith("Regolamento di esecuzione (UE) 2025/1943")
+    assert source_of("412-5").title.endswith("Part 5: QCStatements")
+    assert source_of("en_319_412_1").regulation == "V1.6.1"
+    assert source_of("411-1").latest == source_of("411-1").regulation  # stessa edizione
+
+
+def test_citazione_nel_formato_del_documento() -> None:
+    from certool.core.conformity.sources import cite, cite_text
+
+    text = cite_text("412-2", "NAT-4.2.4-1", "reg")
+    assert text == "ETSI EN 319 412-2 V2.4.1 – Certificate profile for natural persons, NAT-4.2.4-1"
+    assert cite_text("412-2", "NAT-4.2.4-1", "latest").startswith("ETSI EN 319 412-2 V2.5.1")
+    both = cite_text("412-2", "X", None)
+    assert "V2.4.1 / V2.5.1" in both
+    assert "V1.5.1 –" in cite_text("411-1", "X", None) and "/" not in cite_text("411-1", "X", None)
+    citation = cite("412-5", "QCS-4.1-02A", "latest")
+    assert citation.source_key == "en_319_412_5" and citation.edition == "V2.6.1"
+    assert citation.short == "ETSI EN 319 412-5 V2.6.1, QCS-4.1-02A"
+
+
+@pytest.mark.parametrize("basis", list(EditionBasis))
+def test_nessuna_sigla_interna_nei_messaggi_per_l_utente(basis: EditionBasis) -> None:
+    """Né nei riscontri, né nelle motivazioni, né nelle fonti compaiono B04, D03a e simili."""
+    cases = [
+        make_cert(),
+        make_cert(ku=("digital_signature",), pols=None),
+        make_cert(qc=[*GOOD_QC, stmt(ESI4 + "1")]),
+        make_cert(qc=False),
+    ]
+    for cert in cases:
+        report = evaluate(cert, ConformityConfig(edition_basis=basis), NOW)
+        for f in report.findings:
+            texts = [f.found, f.rationale, f.requirement, f.edition, f.reg_note, *f.evidence]
+            texts += [s.label + s.title for s in f.sources]
+            for text in texts:
+                assert not INTERNAL_CODES.search(text), (f.check_id, text)
+        assert all(f.sources for f in report.findings)
+
+
+def test_le_fonti_del_finding_portano_il_titolo_esteso() -> None:
+    f = finding(make_cert(), "E-05")
+    keys = [s.source_key for s in f.sources]  # type: ignore[attr-defined]
+    assert keys == ["en_319_412_5"]
+    assert f.sources[0].title.endswith("Part 5: QCStatements")  # type: ignore[attr-defined]

@@ -22,6 +22,7 @@ from certool.core.conformity.model import (
     Verdict,
 )
 from certool.core.conformity.rules import REGISTRY
+from certool.core.conformity.sources import cite, cite_text
 
 log = logging.getLogger("certool.core.conformity")
 
@@ -55,41 +56,47 @@ def _outcome(rule: Rule, ctx: CertContext) -> Outcome:
 
 
 def _editions(config: ConformityConfig) -> tuple[str, ...]:
-    if config.edition_basis is EditionBasis.B04:
-        return ("B04",)
+    if config.edition_basis is EditionBasis.REGULATION:
+        return ("reg",)
     if config.edition_basis is EditionBasis.LATEST:
         return ("latest",)
-    return ("B04", "latest")
+    return ("reg", "latest")
 
 
-_EDITION_LABEL = {"B04": "B04", "latest": "ultima"}
+EDITION_LABEL = {"reg": "Reg. 2025/1943", "latest": "ultima ed. ETSI"}
+BOTH_LABEL = "Reg. 2025/1943 e ultima ed."
 
 
 def _for_edition(rule: Rule, outcome: Outcome, edition: str) -> Outcome:
-    """Adatta l'esito all'edizione: un requisito che esiste solo nell'ultima non pesa sulla B04."""
-    present = rule.in_b04 if edition == "B04" else rule.in_latest
+    """Adatta l'esito all'edizione: un requisito solo dell'ultima non pesa sul Regolamento."""
+    present = rule.in_reg if edition == "reg" else rule.in_latest
     if present:
         return outcome
     if outcome.verdict in (Verdict.FAIL, Verdict.WARN):
         return Outcome(
             Verdict.INFO,
-            f"{outcome.found} (Rilevato, ma il requisito non esiste nell'edizione B04: non è una non conformità.)",
+            f"{outcome.found} (Rilevato, ma il requisito non esiste nell'edizione richiamata dal "
+            "Regolamento di esecuzione (UE) 2025/1943: non è una non conformità.)",
             outcome.evidence,
             outcome.needs,
             outcome.basis,
         )
-    return Outcome(Verdict.NOT_APPLICABLE, "Requisito non presente nell'edizione B04.")
+    return Outcome(
+        Verdict.NOT_APPLICABLE,
+        "Requisito non presente nell'edizione richiamata dal Regolamento di esecuzione (UE) 2025/1943.",
+    )
 
 
-def _finding(rule: Rule, outcome: Outcome, edition_label: str, edition_key: str | None) -> Finding:
+def _finding(rule: Rule, outcome: Outcome, edition_label: str, basis_key: str | None) -> Finding:
     basis = outcome.basis or rule.basis
-    requirement = "; ".join(ref.text(edition_key) for ref in rule.refs)
+    requirement = "; ".join(cite_text(ref.standard, ref.ids, basis_key) for ref in rule.refs)
+    citations = tuple(cite(ref.standard, ref.ids, basis_key or "latest") for ref in rule.refs)
     rationale = (
         f"[{rule.check_id}] {outcome.found} {requirement} ({rule.modal.value}): {rule.title}. "
         f"Base: {basis.value}."
     )
-    if rule.b04_note:
-        rationale += f" Edizione B04: {rule.b04_note}."
+    if rule.reg_note:
+        rationale += f" Edizione richiamata dal Regolamento: {rule.reg_note}."
     if outcome.needs:
         rationale += f" Servirebbe: {'; '.join(outcome.needs)}."
     return Finding(
@@ -104,7 +111,8 @@ def _finding(rule: Rule, outcome: Outcome, edition_label: str, edition_key: str 
         found=outcome.found,
         rationale=rationale,
         eidas=rule.eidas,
-        b04_note=rule.b04_note,
+        reg_note=rule.reg_note,
+        sources=citations,
         evidence=outcome.evidence,
         needs=outcome.needs,
     )
@@ -113,8 +121,8 @@ def _finding(rule: Rule, outcome: Outcome, edition_label: str, edition_key: str 
 def _findings_for(rule: Rule, outcome: Outcome, config: ConformityConfig) -> list[Finding]:
     adapted = [(e, _for_edition(rule, outcome, e)) for e in _editions(config)]
     if len(adapted) == 2 and adapted[0][1] == adapted[1][1]:
-        return [_finding(rule, adapted[0][1], "B04 e ultima", None)]  # stesso esito: una riga sola
-    return [_finding(rule, result, _EDITION_LABEL[e], e) for e, result in adapted]
+        return [_finding(rule, adapted[0][1], BOTH_LABEL, None)]  # stesso esito: una riga sola
+    return [_finding(rule, result, EDITION_LABEL[e], e) for e, result in adapted]
 
 
 def evaluate(
