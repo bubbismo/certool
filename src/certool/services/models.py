@@ -2,6 +2,7 @@
 
 from certool.core.conversion import ConvertFormat
 from certool.core.detect import ContentKind, DetectedFormat, Encoding
+from certool.core.diff import DiffCounts, DiffNode, DiffStatus, filter_differences
 from certool.core.export import OutputFormat
 from certool.core.models import (
     CertInfo,
@@ -23,6 +24,7 @@ from certool.core.pkcs12_info import Pkcs12Protection
 from certool.core.revocation import Freshness, RevocationStatus
 
 __all__ = [
+    "filter_differences",
     "flatten_nodes",
     "CertInfo",
     "ChainLink",
@@ -32,6 +34,9 @@ __all__ = [
     "CsrInfo",
     "DetectedFormat",
     "DetailNode",
+    "DiffCounts",
+    "DiffNode",
+    "DiffStatus",
     "Encoding",
     "ExpiryInfo",
     "ExpiryStatus",

@@ -34,6 +34,7 @@ from certool.services.settings import (
     save_settings,
 )
 from certool.ui.cert_detail_view import expiry_color
+from certool.ui.compare_flow import run_compare
 from certool.ui.convert_flow import run_convert
 from certool.ui.csr_flow import run_generate
 from certool.ui.detail_panel import DetailPanel
@@ -135,6 +136,7 @@ class MainWindow(QMainWindow):
             "il server saprà quale certificato stai controllando"
         )
         self._set_revocation_enabled(False)
+        tools_menu.addAction("Confronta due certificati...", self._compare)
         tools_menu.addAction("Genera chiave privata e CSR...", self._generate_csr)
         tools_menu.addAction("Crea P12 da chiave e certificato...", self._create_p12)
         file_menu.addSeparator()
@@ -340,6 +342,9 @@ class MainWindow(QMainWindow):
 
     def _convert(self) -> None:
         run_convert(self)
+
+    def _compare(self) -> None:
+        run_compare(self, self._result, self._chain.currentRow())
 
     def _generate_csr(self) -> None:
         csr_path = run_generate(self)
