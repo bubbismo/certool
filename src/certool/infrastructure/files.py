@@ -11,11 +11,12 @@ class FileAccessError(CerToolError):
     """Il file non può essere letto o scritto."""
 
 
-def read_file(path: Path) -> bytes:
+def read_file(path: Path, limit: int = MAX_INPUT_BYTES) -> bytes:
+    """Legge un file intero; oltre `limit` byte rifiuta (di norma 10 MB)."""
     try:
-        if path.stat().st_size > MAX_INPUT_BYTES:
+        if path.stat().st_size > limit:
             raise FileAccessError(
-                f"Il file «{path.name}» è troppo grande per essere un certificato."
+                f"Il file «{path.name}» è troppo grande (oltre {limit // (1024 * 1024)} MB)."
             )
         return path.read_bytes()
     except FileAccessError:

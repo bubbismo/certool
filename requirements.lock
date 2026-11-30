@@ -4,3 +4,4 @@ shiboken6==6.12.0
 cffi==2.1.1
 pycparser==3.12
 asn1crypto==1.5.1
+defusedxml==0.7.1
