@@ -72,8 +72,10 @@ from certool.ui.extract_flow import run_extract
 from certool.ui.p12_create_flow import run_create
 from certool.ui.p12_flow import protection_text, run_rewrite
 from certool.ui.password_dialog import ask_password
+from certool.ui.path_flow import run_path_validation
 from certool.ui.revocation_flow import run_revocation_check
 from certool.ui.theme import apply_theme
+from certool.ui.trust_dialog import TrustDialog
 
 _EXTRACT_HINTS = {
     ExtractItem.CERTIFICATE: "Salva il certificato selezionato nell'elenco",
@@ -183,6 +185,13 @@ class MainWindow(QMainWindow):
             "Contatta la rete, solo dopo la tua conferma, per interrogare il server OCSP: "
             "il server saprà quale certificato stai controllando"
         )
+        self._path_action = tools_menu.addAction(
+            "Valida il percorso di certificazione...", self._validate_path
+        )
+        self._path_action.setToolTip(
+            "Controlla firme, validità, vincoli e nomi fino a un'ancora di fiducia scelta da te"
+        )
+        tools_menu.addAction("Ancore di fiducia...", self._trust_anchors)
         self._set_revocation_enabled(False)
         self._verify_signature_action = tools_menu.addAction(
             "Verifica la firma con il certificato della CA...", self._verify_signature
@@ -718,8 +727,19 @@ class MainWindow(QMainWindow):
             action.setToolTip(reason or _EXTRACT_HINTS[item])
 
     def _set_revocation_enabled(self, enabled: bool) -> None:
+        """Abilita le voci che lavorano su un certificato del file aperto."""
         self._revocation_action.setEnabled(enabled)
         self._ocsp_action.setEnabled(enabled)
+        self._path_action.setEnabled(enabled)
+
+    def _validate_path(self) -> None:
+        if self._result is None:
+            return
+        row = max(self._chain.currentRow(), 0)
+        run_path_validation(self, self._result, row, self._display_name(row))
+
+    def _trust_anchors(self) -> None:
+        TrustDialog(self).exec()
 
     def _check_revocation(self, method: RevocationMethod) -> None:
         if self._result is None or self._source is None:
