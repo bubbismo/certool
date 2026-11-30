@@ -138,7 +138,7 @@ def test_ricerca_qualificato_con_le_avvertenze(tmp_path: Path, ca: Ca) -> None:
     report = lookup_issuer(make_leaf(ca).public_bytes(DER), at=NOW)
     assert report.lookup.verdict is Verdict.QUALIFIED and report.lookup.lists_used == 1
     assert report.lists[0].territory == "IT"
-    assert any("firma XML delle liste non è stata verificata" in w for w in report.warnings)
+    assert any("firma XML non è verificata per: IT" in w for w in report.warnings)
     assert not any("scadute" in w for w in report.warnings)
     late = lookup_issuer(make_leaf(ca).public_bytes(DER), at=datetime(2027, 1, 1, tzinfo=UTC))
     assert any("Liste scadute" in w and "IT" in w for w in late.warnings)
@@ -218,7 +218,7 @@ def test_finestra_delle_liste(
     assert dialog.territories() == ["IT"] and dialog.table.rowCount() == 1
     assert dialog.table.item(0, 1).text() == "Agency" and dialog.table.item(0, 4).text() == "1"
     assert "(scaduta)" in dialog.table.item(0, 3).text()  # NextUpdate nel 2020
-    assert dialog.table.item(0, 6).text() == "presente, non verificata"
+    assert dialog.table.item(0, 6).text() == "firma NON valida"
     newer = write(
         tmp_path / "it2.xml", tsl(provider(service(identity(ca))), issued="2026-09-01T00:00:00Z")
     )

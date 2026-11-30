@@ -39,7 +39,7 @@ Decisioni: Python 3.12, venv + pip, PySide6-Essentials, PyInstaller `--onefile`.
 | 24b | Revoca lungo il percorso, con una sola conferma | fatta |
 | 25a | Trusted List UE: importazione da file XML e ricerca dell'emittente | fatta |
 | 25b | Trusted List UE: scarico dalla rete (seconda eccezione di rete) | fatta |
-| 25c | Trusted List UE: verifica della firma della lista | da valutare |
+| 25c | Trusted List UE: verifica della firma della lista | fatta |
 | 26 | Rapporto di qualificazione (unisce 22–25), esportabile | fatta |
 | 27 | Verifica CAdES (.p7m/.p7s) | da valutare per ultima |
 | 28 | Verifica PAdES | da valutare per ultima |

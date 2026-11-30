@@ -12,6 +12,7 @@ dependencies = [
     "PySide6-Essentials==6.12.0",
     "asn1crypto==1.5.1",
     "defusedxml==0.7.1",
+    "lxml==6.2.1",
 ]
 
 [tool.setuptools.dynamic]
@@ -48,5 +49,5 @@ module = ["PySide6.*", "shiboken6.*"]
 follow_untyped_imports = true
 
 [[tool.mypy.overrides]]
-module = ["asn1crypto.*", "defusedxml.*"]
+module = ["asn1crypto.*", "defusedxml.*", "lxml.*"]
 ignore_missing_imports = true
