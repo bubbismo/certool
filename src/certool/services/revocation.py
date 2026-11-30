@@ -263,12 +263,96 @@ def _prepare(
     lookup = _find_issuer(certs, cert_index, bool(extra_issuer_files))
     if lookup.issuer is None:
         raise RevocationError(lookup.problem or "Emittente non trovato.")
-    found = revocation_urls(cert)
-    allowed = set(found.crl if method is RevocationMethod.CRL else found.ocsp)
-    urls = [u for u in plan.urls_for(method) if u in allowed]
+    urls = allowed_urls(cert, method, plan.urls_for(method))
     if not urls:
         raise RevocationError("Gli URL del piano non corrispondono a quelli del certificato.")
     return _Prepared(cert, lookup.issuer, urls)
+
+
+def crl_for_certificate(
+    cert: x509.Certificate,
+    issuer: x509.Certificate,
+    urls: Sequence[str],
+    *,
+    fetch: Fetcher = network.fetch,
+    now: datetime | None = None,
+) -> CrlOutcome:
+    """Scarica la CRL (si ferma al primo URL che dà una CRL valida) e valuta `cert`. USA LA RETE.
+
+    Chi la chiama deve aver ottenuto il consenso dell'utente e passare solo URL scritti nel
+    certificato (vedi `allowed_urls`).
+    """
+    attempts: list[UrlAttempt] = []
+    fallback: CrlOutcome | None = None
+    for url in urls:
+        try:
+            response = fetch(url, accept=CRL_ACCEPT)
+            check = evaluate_crl(load_crl(response.body), cert, issuer, now)
+        except CerToolError as exc:
+            attempts.append(UrlAttempt(url, str(exc)))
+            continue
+        outcome = CrlOutcome(url, check, tuple(attempts), response.body)
+        if check.signature_valid:
+            log.info("Verifica CRL completata: %s", check.status.value)
+            return outcome
+        fallback = fallback or outcome  # CRL leggibile ma con firma non valida: si prova il resto
+        attempts.append(UrlAttempt(url, "La firma della CRL non è valida."))
+    if fallback is not None:
+        log.info("Verifica CRL completata con firma non valida: %s", fallback.check.status.value)
+        return fallback
+    log.info("Verifica CRL non riuscita: nessun URL utilizzabile")
+    raise CrlUnavailableError(tuple(attempts))
+
+
+def ocsp_for_certificate(
+    cert: x509.Certificate,
+    issuer: x509.Certificate,
+    urls: Sequence[str],
+    *,
+    fetch: Fetcher = network.fetch,
+    now: datetime | None = None,
+) -> OcspOutcome:
+    """Interroga i server OCSP (si ferma al primo con firma valida) e valuta `cert`. USA LA RETE.
+
+    Alla richiesta si affida soltanto l'identificativo del certificato (vedi
+    `build_ocsp_request`). Stesse regole di `crl_for_certificate` sul consenso e sugli URL.
+    """
+    request = build_ocsp_request(cert, issuer)
+    attempts: list[UrlAttempt] = []
+    fallback: OcspOutcome | None = None
+    for url in urls:
+        try:
+            response = fetch(
+                url,
+                method="POST",
+                body=request,
+                content_type=OCSP_REQUEST_TYPE,
+                accept=OCSP_RESPONSE_TYPE,
+            )
+            check = evaluate_ocsp(response.body, cert, issuer, now)
+        except CerToolError as exc:
+            attempts.append(UrlAttempt(url, str(exc)))
+            continue
+        outcome = OcspOutcome(url, check, tuple(attempts), response.body)
+        if check.signature_valid:
+            log.info("Verifica OCSP completata: %s", check.status.value)
+            return outcome
+        fallback = fallback or outcome  # risposta leggibile ma non verificabile: si prova il resto
+        attempts.append(UrlAttempt(url, "La firma della risposta OCSP non è valida."))
+    if fallback is not None:
+        log.info("Verifica OCSP completata senza firma valida: %s", fallback.check.status.value)
+        return fallback
+    log.info("Verifica OCSP non riuscita: nessun server utilizzabile")
+    raise OcspUnavailableError(tuple(attempts))
+
+
+def allowed_urls(
+    cert: x509.Certificate, method: RevocationMethod, planned: Sequence[str]
+) -> list[str]:
+    """Degli URL pianificati, solo quelli scritti davvero nel certificato (mai altri)."""
+    found = revocation_urls(cert)
+    allowed = set(found.crl if method is RevocationMethod.CRL else found.ocsp)
+    return [u for u in planned if u in allowed]
 
 
 def check_crl(
@@ -290,26 +374,7 @@ def check_crl(
     prepared = _prepare(
         plan, RevocationMethod.CRL, source, password, cert_index, extra_issuer_files
     )
-    attempts: list[UrlAttempt] = []
-    fallback: CrlOutcome | None = None
-    for url in prepared.urls:
-        try:
-            response = fetch(url, accept=CRL_ACCEPT)
-            check = evaluate_crl(load_crl(response.body), prepared.cert, prepared.issuer, now)
-        except CerToolError as exc:
-            attempts.append(UrlAttempt(url, str(exc)))
-            continue
-        outcome = CrlOutcome(url, check, tuple(attempts), response.body)
-        if check.signature_valid:
-            log.info("Verifica CRL completata: %s", check.status.value)
-            return outcome
-        fallback = fallback or outcome  # CRL leggibile ma con firma non valida: si prova il resto
-        attempts.append(UrlAttempt(url, "La firma della CRL non è valida."))
-    if fallback is not None:
-        log.info("Verifica CRL completata con firma non valida: %s", fallback.check.status.value)
-        return fallback
-    log.info("Verifica CRL non riuscita: nessun URL utilizzabile")
-    raise CrlUnavailableError(tuple(attempts))
+    return crl_for_certificate(prepared.cert, prepared.issuer, prepared.urls, fetch=fetch, now=now)
 
 
 def check_ocsp(
@@ -325,36 +390,9 @@ def check_ocsp(
     """Interroga il server OCSP e valuta lo stato del certificato. USA LA RETE.
 
     Da chiamare solo dopo la conferma dell'utente sul `plan`. Contatta solo i server OCSP
-    del piano che compaiono davvero nel certificato (estensione AIA). Alla richiesta si
-    affida soltanto l'identificativo del certificato (vedi `build_ocsp_request`).
+    del piano che compaiono davvero nel certificato (estensione AIA).
     """
     prepared = _prepare(
         plan, RevocationMethod.OCSP, source, password, cert_index, extra_issuer_files
     )
-    request = build_ocsp_request(prepared.cert, prepared.issuer)
-    attempts: list[UrlAttempt] = []
-    fallback: OcspOutcome | None = None
-    for url in prepared.urls:
-        try:
-            response = fetch(
-                url,
-                method="POST",
-                body=request,
-                content_type=OCSP_REQUEST_TYPE,
-                accept=OCSP_RESPONSE_TYPE,
-            )
-            check = evaluate_ocsp(response.body, prepared.cert, prepared.issuer, now)
-        except CerToolError as exc:
-            attempts.append(UrlAttempt(url, str(exc)))
-            continue
-        outcome = OcspOutcome(url, check, tuple(attempts), response.body)
-        if check.signature_valid:
-            log.info("Verifica OCSP completata: %s", check.status.value)
-            return outcome
-        fallback = fallback or outcome  # risposta leggibile ma non verificabile: si prova il resto
-        attempts.append(UrlAttempt(url, "La firma della risposta OCSP non è valida."))
-    if fallback is not None:
-        log.info("Verifica OCSP completata senza firma valida: %s", fallback.check.status.value)
-        return fallback
-    log.info("Verifica OCSP non riuscita: nessun server utilizzabile")
-    raise OcspUnavailableError(tuple(attempts))
+    return ocsp_for_certificate(prepared.cert, prepared.issuer, prepared.urls, fetch=fetch, now=now)
