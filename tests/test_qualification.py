@@ -247,3 +247,42 @@ def test_controlli_incrociati() -> None:
 
     none = _cross_checks(SimpleNamespace(profile=None), None)  # type: ignore[arg-type]
     assert none[0].level is Level.MISSING
+
+
+def test_ancore_dalle_liste_di_fiducia(tmp_path: Path, ca: Ca) -> None:
+    from certool.core.pathval import PathStatus
+    from certool.services.trustlist import service_certificates
+
+    leaf = make_leaf(ca).public_bytes(DER)
+    assert service_certificates(NOW) == ()
+    without = validate_certificate(leaf, [], [], NOW, use_store=False, use_trust_lists=True)
+    assert without.status is PathStatus.NO_ANCHOR
+    (tmp_path / "it.xml").write_bytes(tsl(provider(service(identity(ca)))))
+    import_trust_list(tmp_path / "it.xml")
+    assert len(service_certificates(NOW)) == 1
+    off = validate_certificate(leaf, [], [], NOW, use_store=False)
+    assert off.status is PathStatus.NO_ANCHOR  # senza la spunta le liste non contano
+    on = validate_certificate(leaf, [], [], NOW, use_store=False, use_trust_lists=True)
+    assert on.status is PathStatus.VALID
+    assert any("liste di fiducia UE" in n and "non è verificata" in n for n in on.notes)
+
+
+def test_servizio_ritirato_non_e_un_ancora(tmp_path: Path, ca: Ca) -> None:
+    from certool.services.trustlist import service_certificates
+    from test_trustlist import WITHDRAWN
+
+    (tmp_path / "it.xml").write_bytes(tsl(provider(service(identity(ca), status=WITHDRAWN))))
+    import_trust_list(tmp_path / "it.xml")
+    assert service_certificates(NOW) == ()
+
+
+def test_finestra_offre_le_liste(qapp: QApplication, tmp_path: Path, ca: Ca) -> None:
+    window = MainWindow()
+    window.open_path(_chain(tmp_path, ca))
+    assert window._result is not None
+    dialog = QualificationOptionsDialog(window, window._result, 0, "x")
+    assert not dialog.use_lists.isEnabled()  # nessuna lista importata
+    (tmp_path / "it.xml").write_bytes(tsl(provider(service(identity(ca)))))
+    import_trust_list(tmp_path / "it.xml")
+    dialog = QualificationOptionsDialog(window, window._result, 0, "x")
+    assert dialog.use_lists.isEnabled() and "(1 certificati" in dialog.use_lists.text()

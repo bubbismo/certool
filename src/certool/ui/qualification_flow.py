@@ -101,6 +101,7 @@ class QualificationOptionsDialog(PathOptionsDialog):
                 self.chosen_files(),
                 self.validation_time(),
                 use_store=self.use_store.isChecked(),
+                use_trust_lists=self.use_lists.isChecked(),
             )
             revocation: PathRevocationResult | None = None
             if self.check_revocation.isChecked():

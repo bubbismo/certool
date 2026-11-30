@@ -32,6 +32,7 @@ from certool.services.pathvalidation import (
     save_path_report,
     validate_certificate,
 )
+from certool.services.trustlist import service_certificates
 from certool.ui.path_revocation_flow import run_path_revocation
 from certool.ui.trust_dialog import TrustDialog
 
@@ -146,6 +147,13 @@ class PathOptionsDialog(QDialog):
         self.use_store = QCheckBox()
         self.use_store.setChecked(True)
         layout.addWidget(self.use_store)
+        self.use_lists = QCheckBox()
+        self.use_lists.setToolTip(
+            "Usa come ancore i certificati dei servizi di emissione qualificati (CA/QC) con "
+            "stato attivo alla data di verifica. La firma XML delle liste non è verificata: "
+            "è una tua scelta fidarti del loro contenuto."
+        )
+        layout.addWidget(self.use_lists)
         manage = QPushButton("Gestisci le ancore di fiducia...")
         manage.clicked.connect(self._manage)
         layout.addWidget(manage)
@@ -172,6 +180,12 @@ class PathOptionsDialog(QDialog):
     def _refresh_store_label(self) -> None:
         count = len(list_anchors())
         self.use_store.setText(f"Usa le ancore importate ({count})")
+        listed = len(service_certificates(self.validation_time()))
+        self.use_lists.setText(
+            f"Cerca anche nelle liste di fiducia UE importate ({listed} certificati di CA "
+            "qualificate)"
+        )
+        self.use_lists.setEnabled(listed > 0)
 
     def chosen_files(self) -> list[Path]:
         return [Path(self.files.item(i).text()) for i in range(self.files.count())]
@@ -210,6 +224,7 @@ class PathOptionsDialog(QDialog):
                 self.chosen_files(),
                 self.validation_time(),
                 use_store=self.use_store.isChecked(),
+                use_trust_lists=self.use_lists.isChecked(),
             )
         except (CerToolError, ValueError) as exc:
             QMessageBox.warning(self, "Validazione non possibile", str(exc))

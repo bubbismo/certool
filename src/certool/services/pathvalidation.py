@@ -1,7 +1,7 @@
 """Caso d'uso: validare il percorso di certificazione di un certificato e gestire le ancore."""
 
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime
 from pathlib import Path
 
@@ -14,6 +14,7 @@ from certool.core.pathval import PathReport, State, validate_path
 from certool.core.pkcs12 import looks_like_pkcs12
 from certool.infrastructure import truststore
 from certool.infrastructure.files import read_file, write_file
+from certool.services.trustlist import service_certificates
 
 __all__ = [
     "AnchorInfo",
@@ -111,6 +112,7 @@ def validate_certificate(
     at: datetime | None = None,
     *,
     use_store: bool = True,
+    use_trust_lists: bool = False,
 ) -> PathReport:
     """Valida il percorso di `cert_der`.
 
@@ -123,7 +125,18 @@ def validate_certificate(
     anchors = _stored_certificates() if use_store else []
     for path in anchor_files:
         anchors.extend(load_certificates(read_file(path)))
-    return validate_path(target, candidates, anchors, at)
+    from_lists: tuple[x509.Certificate, ...] = ()
+    if use_trust_lists:
+        from_lists = service_certificates(at)
+        anchors.extend(from_lists)
+    report = validate_path(target, candidates, anchors, at)
+    if from_lists:
+        note = (
+            f"Tra le ancore ci sono {len(from_lists)} certificati di servizi qualificati delle "
+            "liste di fiducia UE importate: la firma XML delle liste non è verificata."
+        )
+        return replace(report, notes=(note, *report.notes))
+    return report
 
 
 # --- rapporto in testo ---
