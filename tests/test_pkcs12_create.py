@@ -270,3 +270,14 @@ def test_order_chain_mette_in_coda_i_non_collegati(pki: dict[str, Any]) -> None:
     stranger_key = rsa.generate_private_key(65537, 2048)
     stranger = _issue("Estraneo", stranger_key, "Estraneo", stranger_key)
     assert order_chain(pki["leaf"], [stranger, pki["inter"]]) == [pki["inter"], stranger]
+
+
+def test_password_errata_su_pem_vecchio_stile_e_sempre_un_errore_di_password() -> None:
+    """Nel vecchio PEM cifrato 1 volta su ~256 una password sbagliata dà un riempimento
+    valido: l'errore non deve diventare «file non valido». Si ripete per renderlo certo."""
+    key = rsa.generate_private_key(65537, 2048)
+    fmt = serialization.PrivateFormat.TraditionalOpenSSL
+    for attempt in range(600):
+        pem = key.private_bytes(PEM, fmt, serialization.BestAvailableEncryption(b"giusta"))
+        with pytest.raises(PrivateKeyPasswordError):
+            load_private_key(pem, f"sbagliata-{attempt}".encode())

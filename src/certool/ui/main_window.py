@@ -20,7 +20,7 @@ from PySide6.QtWidgets import (
 from certool import __version__
 from certool.services.csr import CsrInspection, inspect_csr_file, is_csr_file
 from certool.services.errors import CerToolError, Pkcs12PasswordError, Pkcs12PasswordRequiredError
-from certool.services.extraction import ExtractItem, available_items
+from certool.services.extraction import ExtractItem, unavailable_reason
 from certool.services.inspection import InspectionResult, inspect_file
 from certool.services.models import LinkStatus
 from certool.services.settings import (
@@ -40,6 +40,13 @@ from certool.ui.p12_create_flow import run_create
 from certool.ui.p12_flow import protection_text, run_rewrite
 from certool.ui.password_dialog import ask_password
 from certool.ui.theme import apply_theme
+
+_EXTRACT_HINTS = {
+    ExtractItem.CERTIFICATE: "Salva il certificato selezionato nell'elenco",
+    ExtractItem.PUBLIC_KEY: "Salva la chiave pubblica del certificato selezionato",
+    ExtractItem.PRIVATE_KEY: "Salva la chiave privata, cifrata con una password o in chiaro",
+    ExtractItem.CHAIN: "Salva i certificati CA in un unico file PEM",
+}
 
 FILE_FILTER = "Certificati e chiavi (*.p12 *.pfx *.pem *.crt *.cer *.der);;Tutti i file (*.*)"
 
@@ -88,19 +95,20 @@ class MainWindow(QMainWindow):
         file_menu = self.menuBar().addMenu("File")
         file_menu.addAction(open_action)
 
-        extract_menu = self.menuBar().addMenu("Estrai")
+        extract_menu = self.menuBar().addMenu("Estrai dal file aperto")
+        extract_menu.setToolTipsVisible(True)  # per spiegare perché una voce non è disponibile
         self._extract_actions: dict[ExtractItem, QAction] = {}
         labels = {
             ExtractItem.CERTIFICATE: "Certificato selezionato...",
             ExtractItem.PUBLIC_KEY: "Chiave pubblica del certificato selezionato...",
-            ExtractItem.PRIVATE_KEY: "Chiave privata...",
+            ExtractItem.PRIVATE_KEY: "Chiave privata (solo P12)...",
             ExtractItem.CHAIN: "Catena CA...",
         }
         for item, label in labels.items():
             action = extract_menu.addAction(label)
-            action.setEnabled(False)
             action.triggered.connect(lambda _=False, i=item: self._extract(i))
             self._extract_actions[item] = action
+        self._refresh_extract_actions(None)
         tools_menu = self.menuBar().addMenu("Strumenti")
         tools_menu.addAction("Converti formato (PEM / DER / Base64)...", self._convert)
         self._rewrite_action = tools_menu.addAction(
@@ -230,8 +238,7 @@ class MainWindow(QMainWindow):
             f"Firma: {valid}",
         ]
         self._summary.setText("\n".join(lines))
-        for action in self._extract_actions.values():
-            action.setEnabled(False)
+        self._refresh_extract_actions(None, csr=True)
         self._rewrite_action.setEnabled(False)
         self._stack.setCurrentIndex(1)
         self._detail.show_csr(info, inspection.details, inspection.asn1)
@@ -268,12 +275,21 @@ class MainWindow(QMainWindow):
         if result.friendly_name:
             parts.append(f"Nome: {result.friendly_name}")
         self._summary.setText("\n".join(parts))
-        available = available_items(result)
-        for item, action in self._extract_actions.items():
-            action.setEnabled(item in available)
+        self._refresh_extract_actions(result)
         self._rewrite_action.setEnabled(result.source_format == "P12")
         self._stack.setCurrentIndex(1)
         self._chain.setCurrentRow(0)
+
+    def _refresh_extract_actions(self, result: InspectionResult | None, csr: bool = False) -> None:
+        """Abilita le voci di estrazione disponibili e spiega in un suggerimento le altre."""
+        for item, action in self._extract_actions.items():
+            reason = (
+                "Non disponibile per una richiesta di certificato (CSR)"
+                if csr
+                else unavailable_reason(item, result)
+            )
+            action.setEnabled(reason is None)
+            action.setToolTip(reason or _EXTRACT_HINTS[item])
 
     def _convert(self) -> None:
         run_convert(self)

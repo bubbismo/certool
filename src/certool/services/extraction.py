@@ -58,6 +58,22 @@ def available_items(result: InspectionResult) -> set[ExtractItem]:
     return items
 
 
+def unavailable_reason(item: ExtractItem, result: InspectionResult | None) -> str | None:
+    """Perché `item` non si può estrarre (testo per l'utente), o None se è disponibile.
+
+    `result` è None quando non c'è alcun file aperto.
+    """
+    if result is None:
+        return "Apri prima un file"
+    if item in available_items(result):
+        return None
+    if item is ExtractItem.PRIVATE_KEY:
+        if result.source_format != "P12":
+            return "Solo i file P12 possono contenere una chiave privata"
+        return "Questo P12 non contiene una chiave privata"
+    return "Il file contiene un solo certificato: non c'è una catena da estrarre"
+
+
 def allowed_formats(item: ExtractItem) -> tuple[OutputFormat, ...]:
     if item is ExtractItem.CHAIN:
         return (OutputFormat.PEM,)

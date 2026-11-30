@@ -22,6 +22,7 @@ Decisioni: Python 3.12, venv + pip, PySide6-Essentials, PyInstaller `--onefile`.
 | 12 | Lettore completo: UI (albero e testo, filtro, copia dei valori) | fatta |
 | 13 | Rifinitura: logging sicuro, impostazioni, gestione errori, icona, informazioni, README | fatta |
 | 13b | Miglioria richiesta: scheda ASN.1 completa nella visualizzazione dei file | fatta |
+| 13c | Miglioria richiesta: menu «Estrai dal file aperto» con voci spiegate | fatta |
 | 14 | Verifica dello stato di revoca via OCSP e CRL (unica funzione che usa la rete, solo su richiesta) | |
 
 ## Fetta 14: stato di revoca (OCSP e CRL)
