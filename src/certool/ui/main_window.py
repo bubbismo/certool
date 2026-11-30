@@ -73,6 +73,7 @@ from certool.ui.p12_create_flow import run_create
 from certool.ui.p12_flow import protection_text, run_rewrite
 from certool.ui.password_dialog import ask_password
 from certool.ui.path_flow import run_path_validation
+from certool.ui.qualification_flow import run_qualification
 from certool.ui.revocation_flow import run_revocation_check
 from certool.ui.theme import apply_theme
 from certool.ui.trust_dialog import TrustDialog
@@ -200,6 +201,12 @@ class MainWindow(QMainWindow):
             "Cerca nelle liste di fiducia importate se l'emittente è un prestatore qualificato"
         )
         tools_menu.addAction("Liste di fiducia UE...", self._trust_lists)
+        self._qualification_action = tools_menu.addAction(
+            "Rapporto di qualificazione...", self._qualification_report
+        )
+        self._qualification_action.setToolTip(
+            "Riunisce conformità ETSI, percorso, liste di fiducia e (a richiesta) revoca"
+        )
         self._set_revocation_enabled(False)
         self._verify_signature_action = tools_menu.addAction(
             "Verifica la firma con il certificato della CA...", self._verify_signature
@@ -740,6 +747,7 @@ class MainWindow(QMainWindow):
         self._ocsp_action.setEnabled(enabled)
         self._path_action.setEnabled(enabled)
         self._issuer_action.setEnabled(enabled)
+        self._qualification_action.setEnabled(enabled)
 
     def _validate_path(self) -> None:
         if self._result is None:
@@ -752,6 +760,12 @@ class MainWindow(QMainWindow):
 
     def _trust_lists(self) -> None:
         TrustListDialog(self).exec()
+
+    def _qualification_report(self) -> None:
+        if self._result is None:
+            return
+        row = max(self._chain.currentRow(), 0)
+        run_qualification(self, self._result, row, self._display_name(row))
 
     def _lookup_issuer(self) -> None:
         if self._result is None:
