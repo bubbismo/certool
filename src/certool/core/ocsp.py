@@ -95,7 +95,7 @@ def _matches_responder_id(cert: x509.Certificate, response: ocsp.OCSPResponse) -
     return False
 
 
-def _verify_signature(public_key: object, response: ocsp.OCSPResponse) -> bool:
+def verify_signature(public_key: object, response: ocsp.OCSPResponse) -> bool:
     signature, tbs = response.signature, response.tbs_response_bytes
     algorithm = response.signature_hash_algorithm
     try:
@@ -133,7 +133,7 @@ def _delegated_problem(
     return None
 
 
-def _find_signer(
+def find_signer(
     response: ocsp.OCSPResponse, issuer: x509.Certificate, now: datetime
 ) -> tuple[x509.Certificate | None, ResponderRole, list[str]]:
     """Il certificato con cui verificare la firma, il suo ruolo e gli eventuali avvisi."""
@@ -195,9 +195,9 @@ def evaluate_ocsp(
             "La risposta riguarda un altro certificato o un'altra CA: non è affidabile."
         )
 
-    signer, role, signer_warnings = _find_signer(response, issuer, now)
+    signer, role, signer_warnings = find_signer(response, issuer, now)
     warnings.extend(signer_warnings)
-    signature = signer is not None and _verify_signature(signer.public_key(), response)
+    signature = signer is not None and verify_signature(signer.public_key(), response)
     if signer is not None and not signature:
         warnings.append("La firma della risposta NON è valida: il contenuto non è affidabile.")
 

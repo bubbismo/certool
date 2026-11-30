@@ -213,8 +213,10 @@ def test_la_richiesta_e_un_post_con_il_solo_identificativo(
 
 
 def test_certificato_valido(pki: dict[str, Any], tmp_path: Path) -> None:
-    fake = FakeNetwork({OCSP1: _answer(pki)})
+    answer = _answer(pki)
+    fake = FakeNetwork({OCSP1: answer})
     outcome = _run(tmp_path, pki, fake)
+    assert outcome.data == answer  # la risposta ricevuta, per analizzarla o salvarla
     assert outcome.check.status is RevocationStatus.GOOD
     assert outcome.check.signature_valid
     assert outcome.check.responder_role is ResponderRole.ISSUER

@@ -143,6 +143,7 @@ class OcspOutcome:
     url: str  # il server OCSP che ha risposto
     check: OcspCheck
     failed_attempts: tuple[UrlAttempt, ...]
+    data: bytes = b""  # la risposta ricevuta, così com'è: serve per analizzarla o salvarla
 
 
 def _load_certificates(source: Path, password: str | None) -> list[x509.Certificate]:
@@ -346,7 +347,7 @@ def check_ocsp(
         except CerToolError as exc:
             attempts.append(UrlAttempt(url, str(exc)))
             continue
-        outcome = OcspOutcome(url, check, tuple(attempts))
+        outcome = OcspOutcome(url, check, tuple(attempts), response.body)
         if check.signature_valid:
             log.info("Verifica OCSP completata: %s", check.status.value)
             return outcome

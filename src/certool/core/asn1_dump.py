@@ -24,6 +24,7 @@ HEX_LIMIT = 64
 
 _TAG_BOOLEAN = 0x01
 _TAG_NULL = 0x05
+_TAG_ENUMERATED = 0x0A
 _STRING_TAGS = {
     0x0C: ("UTF8String", "utf-8"),
     0x12: ("NumericString", "ascii"),
@@ -97,6 +98,8 @@ def _decode(tlv: der.Tlv, depth: int, ctx: _Context) -> DetailNode:
         return DetailNode("INTEGER", _integer_text(tlv.value, ctx))
     if tag == _TAG_BOOLEAN:
         return DetailNode("BOOLEAN", "TRUE" if tlv.value and tlv.value[0] else "FALSE")
+    if tag == _TAG_ENUMERATED:
+        return DetailNode("ENUMERATED", str(int.from_bytes(tlv.value, "big", signed=True)))
     if tag == _TAG_NULL:
         return DetailNode("NULL")
     if tag == der.TAG_OID:

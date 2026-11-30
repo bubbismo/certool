@@ -275,45 +275,59 @@ class _ResultDialog(QDialog):
             layout.addWidget(note)
         buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Close)
         buttons.rejected.connect(self.reject)
-        if isinstance(outcome, CrlOutcome) and outcome.data:
+        if outcome.data:
+            is_crl = isinstance(outcome, CrlOutcome)
+            noun = "la CRL" if is_crl else "la risposta OCSP"
             if can_analyze:
                 analyze = buttons.addButton(
-                    "Analizza la CRL", QDialogButtonBox.ButtonRole.ActionRole
+                    f"Analizza {noun}", QDialogButtonBox.ButtonRole.ActionRole
                 )
                 analyze.clicked.connect(self._analyze)
-            save = buttons.addButton("Salva la CRL...", QDialogButtonBox.ButtonRole.ActionRole)
-            save.clicked.connect(lambda: self._save_crl(outcome))
+            save = buttons.addButton(f"Salva {noun}...", QDialogButtonBox.ButtonRole.ActionRole)
+            save.clicked.connect(lambda: self._save(outcome))
         layout.addWidget(buttons)
 
     def _analyze(self) -> None:
         self.analyze_requested = True
         self.accept()
 
-    def _save_crl(self, outcome: CrlOutcome) -> None:
-        name, _ = QFileDialog.getSaveFileName(self, "Salva la CRL", "crl.crl", "CRL (*.crl)")
+    def _save(self, outcome: CrlOutcome | OcspOutcome) -> None:
+        if isinstance(outcome, CrlOutcome):
+            title, default, kind = "Salva la CRL", "crl.crl", "CRL (*.crl)"
+        else:
+            title, default, kind = "Salva la risposta OCSP", "risposta.ocsp", "OCSP (*.ocsp *.der)"
+        name, _ = QFileDialog.getSaveFileName(self, title, default, kind)
         if not name:
             return
         try:
+            # stessi byte ricevuti dal server; la scrittura è identica per CRL e risposte
             save_crl_bytes(outcome.data, Path(name))
         except CerToolError as exc:
             QMessageBox.warning(self, "Impossibile salvare", str(exc))
 
 
-def _crl_name(url: str) -> str:
+def _download_name(url: str, fallback: str) -> str:
     last = urlsplit(url).path.rsplit("/", 1)[-1]
-    return last or "CRL scaricata"
+    return last or fallback
+
+
+def _crl_name(url: str) -> str:
+    return _download_name(url, "CRL scaricata")
 
 
 def _show_outcome(
     parent: QWidget,
     subject: str,
     outcome: CrlOutcome | OcspOutcome,
-    on_analyze_crl: Callable[[bytes, str], None] | None = None,
+    on_analyze: Callable[[bytes, str], None] | None = None,
 ) -> None:
-    dialog = _ResultDialog(parent, subject, outcome, can_analyze=on_analyze_crl is not None)
+    dialog = _ResultDialog(parent, subject, outcome, can_analyze=on_analyze is not None)
     dialog.exec()
-    if dialog.analyze_requested and on_analyze_crl is not None and isinstance(outcome, CrlOutcome):
-        on_analyze_crl(outcome.data, _crl_name(outcome.url))
+    if dialog.analyze_requested and on_analyze is not None:
+        if isinstance(outcome, CrlOutcome):
+            on_analyze(outcome.data, _crl_name(outcome.url))
+        else:
+            on_analyze(outcome.data, "risposta OCSP")
 
 
 _CA_FILE_FILTER = "Certificati (*.cer *.crt *.pem *.der);;Tutti i file (*.*)"
@@ -358,7 +372,7 @@ def run_revocation_check(
     password: str | None,
     cert_index: int,
     method: RevocationMethod = RevocationMethod.CRL,
-    on_analyze_crl: Callable[[bytes, str], None] | None = None,
+    on_analyze: Callable[[bytes, str], None] | None = None,
 ) -> None:
     issuer_files: list[Path] = []
     retry_reason: str | None = None
@@ -399,4 +413,4 @@ def run_revocation_check(
         return
     outcome = _run_request(parent, plan, source, password, cert_index, tuple(issuer_files), method)
     if outcome is not None:
-        _show_outcome(parent, plan.subject, outcome, on_analyze_crl)
+        _show_outcome(parent, plan.subject, outcome, on_analyze)

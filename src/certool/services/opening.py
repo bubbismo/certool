@@ -8,7 +8,13 @@ from certool.infrastructure.files import read_file
 
 # Tipi che l'app sa mostrare. Le fette successive del piano ne aggiungono altri.
 VIEWABLE_KINDS = frozenset(
-    {ContentKind.CERTIFICATE, ContentKind.PKCS12, ContentKind.CSR, ContentKind.CRL}
+    {
+        ContentKind.CERTIFICATE,
+        ContentKind.PKCS12,
+        ContentKind.CSR,
+        ContentKind.CRL,
+        ContentKind.OCSP_RESPONSE,
+    }
 )
 
 _HINTS = {

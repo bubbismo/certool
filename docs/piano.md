@@ -29,7 +29,7 @@ Decisioni: Python 3.12, venv + pip, PySide6-Essentials, PyInstaller `--onefile`.
 | 15 | Rilevamento automatico del formato e instradamento alla vista giusta (`core/detect.py`, `services/opening.py`) | fatta |
 | 16 | Confronto tra due certificati, differenze campo per campo (`core/diff.py`) | fatta |
 | 17 | CRL: lettura e analisi (schede come i certificati, ASN.1, ricerca per seriale, firma) | fatta |
-| 18 | Risposte OCSP da file (stesse schede) e salvataggio delle risposte dai controlli di revoca | da fare |
+| 18 | Risposte OCSP da file (stesse schede) e salvataggio delle risposte dai controlli di revoca | fatta |
 | 19 | Marche temporali RFC 3161: lettura e verifica (introduce `asn1crypto`) | da fare |
 | 20 | ~~Creazione di CRL~~ | eliminata (richiesta utente: le CRL si analizzano e verificano, non si creano) |
 | 21 | ~~Richieste di marca temporale~~ | eliminata (richiesta utente) |

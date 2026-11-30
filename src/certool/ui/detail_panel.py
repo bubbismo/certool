@@ -8,6 +8,7 @@ from certool.services.models import (
     CsrInfo,
     DetailNode,
     ExpiryInfo,
+    OcspInfo,
     RevokedItem,
 )
 from certool.ui.cert_detail_view import CertDetailView
@@ -76,6 +77,24 @@ class DetailPanel(QTabWidget):
         self.asn1.set_nodes(asn1)
         self.text.set_nodes(nodes, "crl")
         self.revoked.set_items(revoked)
+
+    def show_ocsp(
+        self,
+        info: OcspInfo,
+        signature_text: str,
+        signature_color: str | None,
+        nodes: tuple[DetailNode, ...],
+        asn1: tuple[DetailNode, ...],
+    ) -> None:
+        self._show_revoked_tab(False)
+        self.summary.show_ocsp(info, signature_text, signature_color)
+        self.tree.set_nodes(nodes)
+        self.asn1.set_nodes(asn1)
+        self.text.set_nodes(nodes, "risposta-ocsp")
+
+    def update_ocsp_signature(self, info: OcspInfo, text: str, color: str | None) -> None:
+        """Aggiorna solo la riga della firma nel riepilogo (dopo la verifica con la CA)."""
+        self.summary.show_ocsp(info, text, color)
 
     def update_crl_signature(self, info: CrlInfo, text: str, color: str | None) -> None:
         """Aggiorna solo la riga della firma nel riepilogo (dopo la verifica con la CA)."""

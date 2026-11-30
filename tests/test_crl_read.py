@@ -415,9 +415,9 @@ def test_apertura_di_una_crl_dalla_finestra(
     assert panel.revoked.row_serials() == ["ABC"]
     panel.revoked.search.setText("")
     assert panel.revoked.table.rowCount() == 3
-    assert window._verify_crl_action.isEnabled()
+    assert window._verify_signature_action.isEnabled()
     assert not window._revocation_action.isEnabled()
-    assert "Non verificata" in window._crl_signature[0]
+    assert "Non verificata" in window._signature_state[0]
 
 
 def test_aprire_altro_nasconde_la_scheda_dei_revocati(
@@ -433,7 +433,7 @@ def test_aprire_altro_nasconde_la_scheda_dei_revocati(
     _open(window, tmp_path, pki[1].public_bytes(PEM), "ca.pem")
     assert not panel.isTabVisible(panel.indexOf(panel.revoked))
     assert panel.currentIndex() != panel.indexOf(panel.revoked)
-    assert not window._verify_crl_action.isEnabled()
+    assert not window._verify_signature_action.isEnabled()
     assert window._crl is None
 
 
@@ -452,8 +452,8 @@ def test_verifica_della_firma_dal_menu(
     monkeypatch.setattr(
         QFileDialog, "getOpenFileName", staticmethod(lambda *a, **k: (str(ca_path), ""))
     )
-    window._verify_crl()
-    assert "Valida" in window._crl_signature[0]
+    window._verify_signature()
+    assert "Valida" in window._signature_state[0]
     assert messages[-1][0] == "Firma della CRL"
     # CA sbagliata
     wrong = tmp_path / "altra.cer"
@@ -461,15 +461,15 @@ def test_verifica_della_firma_dal_menu(
     monkeypatch.setattr(
         QFileDialog, "getOpenFileName", staticmethod(lambda *a, **k: (str(wrong), ""))
     )
-    window._verify_crl()
-    assert "Non verificabile" in window._crl_signature[0]
+    window._verify_signature()
+    assert "Non verificabile" in window._signature_state[0]
     # file non valido
     junk = tmp_path / "junk.cer"
     junk.write_bytes(b"niente")
     monkeypatch.setattr(
         QFileDialog, "getOpenFileName", staticmethod(lambda *a, **k: (str(junk), ""))
     )
-    window._verify_crl()
+    window._verify_signature()
     assert messages[-1][0] == "Verifica non possibile"
 
 

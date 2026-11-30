@@ -28,8 +28,19 @@ from certool.services.csr import CsrInspection, inspect_csr_file
 from certool.services.errors import CerToolError, Pkcs12PasswordError, Pkcs12PasswordRequiredError
 from certool.services.extraction import ExtractItem, unavailable_reason
 from certool.services.inspection import InspectionResult, inspect_file
-from certool.services.models import ContentKind, LinkStatus
-from certool.services.opening import detect_file, is_viewable, not_viewable_message
+from certool.services.models import ContentKind, LinkStatus, ResponderRole
+from certool.services.ocsp_file import (
+    OcspInspection,
+    inspect_ocsp_bytes,
+    inspect_ocsp_file,
+    verify_ocsp_with_ca_file,
+)
+from certool.services.opening import (
+    detect_bytes,
+    detect_file,
+    is_viewable,
+    not_viewable_message,
+)
 from certool.services.revocation import RevocationMethod
 from certool.services.settings import (
     MAX_WARNING_DAYS,
@@ -61,9 +72,12 @@ _EXTRACT_HINTS = {
 FILE_FILTER = "Certificati e chiavi (*.p12 *.pfx *.pem *.crt *.cer *.der);;Tutti i file (*.*)"
 
 
-_CRL_NOT_VERIFIED = (
-    "Non verificata: usa Strumenti → «Verifica la firma della CRL con il certificato della CA...»"
-)
+_NOT_VERIFIED = "Non verificata: usa Strumenti → «Verifica la firma con il certificato della CA...»"
+_OCSP_ROLE_TEXT = {
+    ResponderRole.ISSUER: "la CA emittente",
+    ResponderRole.DELEGATED: "un risponditore delegato dalla CA",
+    ResponderRole.UNVERIFIED: "un firmatario non verificato",
+}
 _CA_FILE_FILTER = "Certificati (*.cer *.crt *.pem *.der);;Tutti i file (*.*)"
 
 
@@ -77,8 +91,9 @@ class MainWindow(QMainWindow):
         self._result: InspectionResult | None = None
         self._source: tuple[Path, str | None] | None = None  # file aperto e sua password
         self._single_view = False  # True con una CSR o una CRL aperta (un solo elemento)
+        self._ocsp: OcspInspection | None = None  # risposta OCSP aperta (file o scaricata)
         self._crl: CrlInspection | None = None  # CRL aperta (da file o scaricata)
-        self._crl_signature: tuple[str, str | None] = (_CRL_NOT_VERIFIED, None)
+        self._signature_state: tuple[str, str | None] = (_NOT_VERIFIED, None)
 
         self._placeholder = QLabel("Apri un certificato (Ctrl+O) o trascinalo qui")
         self._placeholder.setAlignment(Qt.AlignmentFlag.AlignCenter)
@@ -151,11 +166,13 @@ class MainWindow(QMainWindow):
             "il server saprà quale certificato stai controllando"
         )
         self._set_revocation_enabled(False)
-        self._verify_crl_action = tools_menu.addAction(
-            "Verifica la firma della CRL con il certificato della CA...", self._verify_crl
+        self._verify_signature_action = tools_menu.addAction(
+            "Verifica la firma con il certificato della CA...", self._verify_signature
         )
-        self._verify_crl_action.setToolTip("Disponibile quando è aperta una CRL")
-        self._verify_crl_action.setEnabled(False)
+        self._verify_signature_action.setToolTip(
+            "Disponibile quando è aperta una CRL o una risposta OCSP"
+        )
+        self._verify_signature_action.setEnabled(False)
         tools_menu.addAction("Confronta due certificati...", self._compare)
         tools_menu.addAction("Genera chiave privata e CSR...", self._generate_csr)
         tools_menu.addAction("Crea P12 da chiave e certificato...", self._create_p12)
@@ -247,6 +264,9 @@ class MainWindow(QMainWindow):
         if detected.kind is ContentKind.CRL:
             self._open_crl(path)
             return
+        if detected.kind is ContentKind.OCSP_RESPONSE:
+            self._open_ocsp(path)
+            return
         if detected.kind is not ContentKind.UNKNOWN and not is_viewable(detected):
             QMessageBox.information(
                 self, "Tipo di file riconosciuto", not_viewable_message(detected)
@@ -288,6 +308,33 @@ class MainWindow(QMainWindow):
             return
         self._show_crl(inspection)
 
+    def _open_ocsp(self, path: Path) -> None:
+        try:
+            inspection = inspect_ocsp_file(path)
+        except CerToolError as exc:
+            QMessageBox.warning(self, "Impossibile aprire il file", str(exc))
+            return
+        self._show_ocsp(inspection)
+
+    def show_downloaded(self, data: bytes, name: str) -> None:
+        """Mostra una CRL o una risposta OCSP già in memoria (dal controllo di revoca)."""
+        try:
+            kind = detect_bytes(data).kind
+        except CerToolError:
+            kind = ContentKind.UNKNOWN
+        if kind is ContentKind.OCSP_RESPONSE:
+            self.show_downloaded_ocsp(data, name)
+        else:
+            self.show_downloaded_crl(data, name)
+
+    def show_downloaded_ocsp(self, data: bytes, name: str) -> None:
+        try:
+            inspection = inspect_ocsp_bytes(data, name)
+        except CerToolError as exc:
+            QMessageBox.warning(self, "Impossibile leggere la risposta OCSP", str(exc))
+            return
+        self._show_ocsp(inspection)
+
     def show_downloaded_crl(self, data: bytes, name: str) -> None:
         """Mostra una CRL già in memoria (per esempio quella scaricata dal controllo di revoca)."""
         try:
@@ -303,7 +350,8 @@ class MainWindow(QMainWindow):
         self._result = None
         self._source = None
         self._crl = inspection
-        self._crl_signature = (_CRL_NOT_VERIFIED, None)
+        self._ocsp = None
+        self._signature_state = (_NOT_VERIFIED, None)
         self.setWindowTitle(f"CerTool - {inspection.file_name}")
         info = inspection.info
         self._chain.clear()
@@ -320,24 +368,68 @@ class MainWindow(QMainWindow):
         self._refresh_extract_actions(None, csr=True)
         self._rewrite_action.setEnabled(False)
         self._set_revocation_enabled(False)
-        self._verify_crl_action.setEnabled(True)
+        self._verify_signature_action.setEnabled(True)
         self._stack.setCurrentIndex(1)
-        text, color = self._crl_signature
+        text, color = self._signature_state
         self._detail.show_crl(
             info, text, color, inspection.details, inspection.asn1, inspection.revoked
         )
 
-    def _verify_crl(self) -> None:
-        crl = self._crl
-        if crl is None:
-            return
-        name, _ = QFileDialog.getOpenFileName(
-            self, "Certificato della CA che ha emesso la CRL", "", _CA_FILE_FILTER
+    def _show_ocsp(self, inspection: OcspInspection) -> None:
+        self._result = None
+        self._source = None
+        self._crl = None
+        self._ocsp = inspection
+        self._signature_state = (_NOT_VERIFIED, None)
+        self.setWindowTitle(f"CerTool - {inspection.file_name}")
+        info = inspection.info
+        self._chain.clear()
+        self._list_title.setText("<b>Risposta OCSP nel file</b>")
+        responder = next(
+            (p.split("=", 1)[1] for p in info.responder.split(",") if p.startswith("CN=")),
+            info.responder,
         )
-        if not name:
+        self._set_single_item(f"OCSP: {responder or info.status_text}")
+        lines = [
+            f"Formato: {inspection.source_format}",
+            "Risposta OCSP",
+            f"Esito della richiesta: {info.status_text}",
+        ]
+        if info.successful:
+            lines.append(f"Certificati nella risposta: {len(info.singles)}")
+        self._summary.setText("\n".join(lines))
+        self._refresh_extract_actions(None, csr=True)
+        self._rewrite_action.setEnabled(False)
+        self._set_revocation_enabled(False)
+        self._verify_signature_action.setEnabled(info.successful)
+        self._stack.setCurrentIndex(1)
+        text, color = self._signature_state
+        self._detail.show_ocsp(info, text, color, inspection.details, inspection.asn1)
+
+    def _verify_signature(self) -> None:
+        if self._crl is not None:
+            self._verify_crl_signature(self._crl)
+        elif self._ocsp is not None:
+            self._verify_ocsp_signature(self._ocsp)
+
+    def _ask_ca_file(self, title: str) -> Path | None:
+        name, _ = QFileDialog.getOpenFileName(self, title, "", _CA_FILE_FILTER)
+        return Path(name) if name else None
+
+    def _apply_signature(self, text: str, color: str | None, title: str) -> None:
+        self._signature_state = (text, color)
+        if self._crl is not None:
+            self._detail.update_crl_signature(self._crl.info, text, color)
+        elif self._ocsp is not None:
+            self._detail.update_ocsp_signature(self._ocsp.info, text, color)
+        QMessageBox.information(self, title, text)
+
+    def _verify_crl_signature(self, crl: CrlInspection) -> None:
+        ca_path = self._ask_ca_file("Certificato della CA che ha emesso la CRL")
+        if ca_path is None:
             return
         try:
-            result = verify_crl_with_ca_file(crl, Path(name))
+            result = verify_crl_with_ca_file(crl, ca_path)
         except CerToolError as exc:
             QMessageBox.warning(self, "Verifica non possibile", str(exc))
             return
@@ -356,13 +448,42 @@ class MainWindow(QMainWindow):
                 "ma la firma non corrisponde. La CRL non è affidabile."
             )
             color = "#d93025"
-        self._crl_signature = (text, color)
-        self._detail.update_crl_signature(crl.info, text, color)
-        QMessageBox.information(self, "Firma della CRL", text)
+        self._apply_signature(text, color, "Firma della CRL")
+
+    def _verify_ocsp_signature(self, inspection: OcspInspection) -> None:
+        ca_path = self._ask_ca_file("Certificato della CA che ha emesso la risposta OCSP")
+        if ca_path is None:
+            return
+        try:
+            result = verify_ocsp_with_ca_file(inspection, ca_path)
+        except CerToolError as exc:
+            QMessageBox.warning(self, "Verifica non possibile", str(exc))
+            return
+        role = _OCSP_ROLE_TEXT[result.role]
+        if not result.issuer_found:
+            text = (
+                "Non verificabile: nel file scelto non c'è né la CA che ha firmato la risposta "
+                "né un risponditore delegato incluso nella risposta."
+            )
+            color: str | None = "#e37400"
+        elif result.valid and result.covers_issuer:
+            text = f"Valida ✔ (firmata da {role}: «{result.signer}»)"
+            color = "#1e8e3e"
+        elif result.valid:
+            text = (
+                f"Firma valida (firmata da {role}: «{result.signer}»), ma la risposta riguarda "
+                "certificati di un'altra CA."
+            )
+            color = "#e37400"
+        else:
+            text = f"NON valida ✘: la firma non corrisponde ({role}: «{result.signer}»)."
+            color = "#d93025"
+        self._apply_signature(text, color, "Firma della risposta OCSP")
 
     def _show_csr(self, inspection: CsrInspection) -> None:
         self._crl = None
-        self._verify_crl_action.setEnabled(False)
+        self._ocsp = None
+        self._verify_signature_action.setEnabled(False)
         self._result = None
         self._source = None
         self.setWindowTitle(f"CerTool - {inspection.file_name}")
@@ -386,7 +507,8 @@ class MainWindow(QMainWindow):
 
     def _show_result(self, result: InspectionResult) -> None:
         self._crl = None
-        self._verify_crl_action.setEnabled(False)
+        self._ocsp = None
+        self._verify_signature_action.setEnabled(False)
         self._single_view = False
         self._result = result
         self.setWindowTitle(f"CerTool - {result.file_name}")
@@ -450,7 +572,7 @@ class MainWindow(QMainWindow):
             password,
             max(self._chain.currentRow(), 0),
             method,
-            on_analyze_crl=self.show_downloaded_crl,
+            on_analyze=self.show_downloaded,
         )
 
     def _convert(self) -> None:

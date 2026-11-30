@@ -81,6 +81,7 @@ _LABEL_KINDS = {
     "CERTIFICATE REQUEST": ContentKind.CSR,
     "NEW CERTIFICATE REQUEST": ContentKind.CSR,
     "X509 CRL": ContentKind.CRL,
+    "OCSP RESPONSE": ContentKind.OCSP_RESPONSE,
     "PKCS7": ContentKind.SIGNED_DATA,
     "CMS": ContentKind.SIGNED_DATA,
     "PKCS12": ContentKind.PKCS12,

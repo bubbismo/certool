@@ -13,6 +13,7 @@ from certool.services.models import (
     Freshness,
     KeyInfo,
     NameAttribute,
+    OcspInfo,
 )
 
 
@@ -146,6 +147,59 @@ class CertDetailView(QScrollArea):
             self.add_row("Validità", "in corso", color="#1e8e3e", bold=True)
         self.add_row(
             "Firma della CRL", signature_text, color=signature_color, bold=bool(signature_color)
+        )
+        self._add_extensions(info.extensions, "Estensioni")
+
+    def show_ocsp(self, info: OcspInfo, signature_text: str, signature_color: str | None) -> None:
+        self.clear()
+        self.add_row("Esito della richiesta", info.status_text)
+        if not info.successful:
+            self.add_row(
+                "Nota",
+                "Il server non ha dato una risposta sullo stato di un certificato: "
+                "non c'è altro da mostrare.",
+            )
+            self.add_row("Impronta SHA-256", info.sha256)
+            return
+        if info.produced_at is not None:
+            self.add_row("Prodotta il", _fmt_date(info.produced_at))
+        self.add_row("Risponditore", info.responder)
+        for number, single in enumerate(info.singles, start=1):
+            title = f"Certificato {number}" if len(info.singles) > 1 else "Certificato"
+            self.add_section(f"{title}: {single.serial_hex}")
+            color = {"valido": "#1e8e3e", "revocato": "#d93025"}.get(single.status.value, "#e37400")
+            self.add_row("Stato", single.status.value.upper(), color=color, bold=True)
+            if single.revocation_time is not None:
+                self.add_row("Revocato il", _fmt_date(single.revocation_time))
+            if single.reason:
+                self.add_row("Motivo", single.reason)
+            self.add_row("Valida dal", _fmt_date(single.this_update))
+            self.add_row(
+                "Valida fino al",
+                _fmt_date(single.next_update) if single.next_update else "non indicato",
+            )
+            self.add_row("Hash dell'emittente", f"{single.hash_algorithm}")
+        if info.freshness is Freshness.EXPIRED:
+            self.add_row(
+                "Validità",
+                "SCADUTA: il periodo di validità è terminato",
+                color="#d93025",
+                bold=True,
+            )
+        self.add_section("Risposta")
+        self.add_row(
+            "Algoritmo di firma", f"{info.signature_algorithm} ({info.signature_algorithm_oid})"
+        )
+        if info.nonce:
+            self.add_row("Nonce", info.nonce)
+        if info.certificates:
+            self.add_row("Certificati inclusi", "\n".join(info.certificates))
+        self.add_row("Impronta SHA-256", info.sha256)
+        self.add_row(
+            "Firma della risposta",
+            signature_text,
+            color=signature_color,
+            bold=bool(signature_color),
         )
         self._add_extensions(info.extensions, "Estensioni")
 

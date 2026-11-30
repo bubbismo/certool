@@ -8,6 +8,8 @@ from cryptography import x509
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import dsa, ec, ed448, ed25519, rsa
 from cryptography.hazmat.primitives.asymmetric.types import PublicKeyTypes
+from cryptography.x509 import ocsp
+from cryptography.x509.oid import NameOID
 
 from certool.core import der
 from certool.core.asn1_dump import dump_der
@@ -16,6 +18,7 @@ from certool.core.crl import describe_crl
 from certool.core.csr import describe_csr
 from certool.core.extensions import describe_extension_list, describe_extensions
 from certool.core.models import DetailNode, ExtensionInfo
+from certool.core.ocsp_info import OcspSingle, describe_ocsp
 from certool.core.oids import oid_text
 
 _UNIQUE_ID_ISSUER = 0x81  # [1] IMPLICIT BIT STRING nel TBSCertificate
@@ -454,3 +457,178 @@ def crl_asn1(crl: x509.CertificateRevocationList) -> tuple[DetailNode, ...]:
         _named(signature, "signatureValue"),
     )
     return (DetailNode(root.label, root.value, named),)
+
+
+# --- risposta OCSP ---
+
+
+def _single_node(index: int, item: OcspSingle) -> DetailNode:
+    children = [
+        DetailNode(
+            "Numero di serie", item.serial_hex, (DetailNode("Decimale", item.serial_decimal),)
+        ),
+        DetailNode(
+            "Identificativo dell'emittente",
+            "",
+            (
+                DetailNode("Algoritmo di hash", item.hash_algorithm),
+                DetailNode("Hash del nome", item.issuer_name_hash),
+                DetailNode("Hash della chiave", item.issuer_key_hash),
+            ),
+        ),
+        DetailNode("Stato del certificato", item.status.value),
+    ]
+    if item.revocation_time is not None:
+        children.append(DetailNode("Data di revoca", _date(item.revocation_time)))
+    if item.reason is not None:
+        children.append(DetailNode("Motivo della revoca", item.reason))
+    children.append(DetailNode("Valida dal (thisUpdate)", _date(item.this_update)))
+    if item.next_update is not None:
+        children.append(DetailNode("Valida fino al (nextUpdate)", _date(item.next_update)))
+    else:
+        children.append(DetailNode("Valida fino al (nextUpdate)", "non indicato"))
+    return DetailNode(
+        f"Risposta {index}", f"{item.serial_hex}: {item.status.value}", tuple(children)
+    )
+
+
+def ocsp_tree(response: ocsp.OCSPResponse) -> tuple[DetailNode, ...]:
+    """Tutti i campi di una risposta OCSP, come `certificate_tree` fa per i certificati."""
+    info = describe_ocsp(response)
+    nodes = [
+        DetailNode(
+            "Esito della richiesta", info.status_text, (DetailNode("Codice", info.response_status),)
+        )
+    ]
+    if not info.successful:
+        nodes.append(DetailNode("Impronta SHA-256 della risposta", info.sha256))
+        return tuple(nodes)
+    nodes.append(DetailNode("Tipo di risposta", "Basic OCSP Response"))
+    nodes.append(DetailNode("Risponditore", info.responder))
+    if info.produced_at is not None:
+        nodes.append(DetailNode("Prodotta il", _date(info.produced_at)))
+    singles = tuple(_single_node(i, s) for i, s in enumerate(info.singles, start=1))
+    nodes.append(DetailNode(f"Risposte ({len(singles)})", "", singles))
+    if info.nonce is not None:
+        nodes.append(DetailNode("Nonce", info.nonce))
+    extensions = _extensions_node(info.extensions)
+    if extensions is not None:
+        nodes.append(extensions)
+    nodes.append(
+        DetailNode(
+            "Algoritmo di firma",
+            oid_text(info.signature_algorithm_oid),
+        )
+    )
+    nodes.append(
+        DetailNode(
+            "Valore della firma",
+            hex_full(response.signature),
+            (DetailNode("Lunghezza", f"{len(response.signature) * 8} bit"),),
+        )
+    )
+    included = []
+    for index, cert in enumerate(response.certificates, start=1):
+        cn = next((a.value for a in cert.subject if a.oid == NameOID.COMMON_NAME), None)
+        included.append(
+            DetailNode(
+                f"Certificato {index}",
+                str(cn or cert.subject.rfc4514_string()),
+                certificate_tree(cert),
+            )
+        )
+    if included:
+        nodes.append(DetailNode(f"Certificati inclusi ({len(included)})", "", tuple(included)))
+    nodes.append(DetailNode("Impronta SHA-256 della risposta", info.sha256))
+    return tuple(nodes)
+
+
+def _name_single_response(single: DetailNode) -> DetailNode:
+    # certStatus è [0] good, [1] revoked o [2] unknown, e come tag collide con nextUpdate [0]:
+    # i primi tre elementi si riconoscono dalla posizione, gli altri dal tag
+    status_names = {"[0]": "good", "[1]": "revoked", "[2]": "unknown"}
+    result = []
+    for index, kid in enumerate(single.children):
+        tag = kid.label.split(" ", 1)[0]
+        if index == 0:
+            parts = _name_children(
+                kid.children,
+                ["hashAlgorithm", "issuerNameHash", "issuerKeyHash", "serialNumber"],
+                {},
+            )
+            result.append(_named(kid, "certID", parts))
+        elif index == 1:
+            result.append(_named(kid, f"certStatus ({status_names.get(tag, '?')})"))
+        elif index == 2:
+            result.append(_named(kid, "thisUpdate"))
+        elif tag == "[0]":
+            result.append(_named(kid, "nextUpdate"))
+        elif tag == "[1]":
+            result.append(_name_extensions_as(kid, "singleExtensions"))
+        else:
+            result.append(kid)
+    return _named(single, "singleResponse", tuple(result))
+
+
+def _name_tbs_response_data(tbs: DetailNode) -> DetailNode:
+    result = []
+    after_time = False
+    for index, child in enumerate(tbs.children):
+        tag = child.label.split(" ", 1)[0]
+        if tag == "[0]" and index == 0:
+            result.append(_named(child, "version"))
+        elif tag in ("[1]", "[2]") and not after_time:
+            who = "byName" if tag == "[1]" else "byKey"
+            result.append(_named(child, f"responderID ({who})"))
+        elif tag == "GeneralizedTime" and not after_time:
+            result.append(_named(child, "producedAt"))
+            after_time = True
+        elif tag == "SEQUENCE" and after_time:
+            singles = tuple(_name_single_response(s) for s in child.children)
+            result.append(_named(child, "responses", singles))
+        elif tag == "[1]" and after_time:
+            result.append(_name_extensions_as(child, "responseExtensions"))
+        else:
+            result.append(child)
+    return _named(tbs, "tbsResponseData", tuple(result))
+
+
+def _name_basic_response(basic: DetailNode) -> DetailNode:
+    if len(basic.children) < 3:
+        return basic
+    tbs, algorithm, signature, *rest = basic.children
+    named = [
+        _name_tbs_response_data(tbs),
+        _named(algorithm, "signatureAlgorithm"),
+        _named(signature, "signature"),
+    ]
+    for extra in rest:
+        named.append(_named(extra, "certs") if extra.label.startswith("[0]") else extra)
+    return _named(basic, "basicOCSPResponse", tuple(named))
+
+
+def ocsp_asn1(response: ocsp.OCSPResponse) -> tuple[DetailNode, ...]:
+    """L'intera risposta in ASN.1, con posizioni, lunghezze e i nomi dei campi RFC 6960."""
+    nodes = dump_der(response.public_bytes(serialization.Encoding.DER), full=True)
+    root = nodes[0]
+    if not root.children:
+        return nodes
+    status, *rest = root.children
+    named: list[DetailNode] = [_named(status, "responseStatus")]
+    for extra in rest:
+        if extra.label.startswith("[0]") and extra.children:
+            response_bytes = extra.children[0]
+            parts = []
+            for part in response_bytes.children:
+                if part.label.startswith("OID"):
+                    parts.append(_named(part, "responseType"))
+                elif part.label.startswith("OCTET STRING") and part.children:
+                    inner = _name_basic_response(part.children[0])
+                    parts.append(_named(part, "response", (inner,)))
+                else:
+                    parts.append(part)
+            inner_named = _named(response_bytes, "ResponseBytes", tuple(parts))
+            named.append(_named(extra, "responseBytes", (inner_named,)))
+        else:
+            named.append(extra)
+    return (DetailNode(root.label, root.value, tuple(named)),)

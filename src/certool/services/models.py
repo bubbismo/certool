@@ -20,6 +20,8 @@ from certool.core.models import (
     flatten_nodes,
 )
 from certool.core.ocsp import ResponderRole
+from certool.core.ocsp_info import CertStatus, OcspInfo, OcspSingle
+from certool.core.ocsp_verify import OcspSignatureResult
 from certool.core.pkcs12 import Pkcs12Profile
 from certool.core.pkcs12_info import Pkcs12Protection
 from certool.core.revocation import Freshness, RevocationStatus
@@ -28,6 +30,7 @@ __all__ = [
     "filter_differences",
     "flatten_nodes",
     "CertInfo",
+    "CertStatus",
     "ChainLink",
     "ChainReport",
     "ConvertFormat",
@@ -48,6 +51,9 @@ __all__ = [
     "KeyInfo",
     "LinkStatus",
     "NameAttribute",
+    "OcspInfo",
+    "OcspSignatureResult",
+    "OcspSingle",
     "OutputFormat",
     "Pkcs12Profile",
     "Pkcs12Protection",
