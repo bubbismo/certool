@@ -11,6 +11,7 @@ from PySide6.QtCore import QEventLoop, Qt, QThread
 from PySide6.QtWidgets import (
     QDialog,
     QDialogButtonBox,
+    QFileDialog,
     QFormLayout,
     QLabel,
     QMessageBox,
@@ -77,16 +78,22 @@ class _Worker(QThread):
     """Esegue la richiesta di rete fuori dal thread dell'interfaccia."""
 
     def __init__(
-        self, plan: RevocationPlan, source: Path, password: str | None, index: int
+        self,
+        plan: RevocationPlan,
+        source: Path,
+        password: str | None,
+        index: int,
+        issuer_files: tuple[Path, ...],
     ) -> None:
         super().__init__()
         self._args = (plan, source, password, index)
+        self._issuer_files = issuer_files
         self.outcome: CrlOutcome | None = None
         self.error: Exception | None = None
 
     def run(self) -> None:
         try:
-            self.outcome = check_crl(*self._args)
+            self.outcome = check_crl(*self._args, extra_issuer_files=self._issuer_files)
         except Exception as exc:  # noqa: BLE001 - riportata al thread principale
             self.error = exc
 
@@ -112,18 +119,22 @@ def _confirm(parent: QWidget, plan: RevocationPlan) -> bool:
     box.setText(text)
     contact = box.addButton("Contatta il server", QMessageBox.ButtonRole.AcceptRole)
     cancel = box.addButton("Annulla", QMessageBox.ButtonRole.RejectRole)
-    box.setDefaultButton(
-        cancel
-    )  # il predefinito è «Annulla»: un Invio distratto non contatta nulla
+    # predefinito «Annulla»: un Invio distratto non contatta nulla
+    box.setDefaultButton(cancel)
     box.exec()
     return box.clickedButton() is contact
 
 
 def _run_request(
-    parent: QWidget, plan: RevocationPlan, source: Path, password: str | None, index: int
+    parent: QWidget,
+    plan: RevocationPlan,
+    source: Path,
+    password: str | None,
+    index: int,
+    issuer_files: tuple[Path, ...],
 ) -> CrlOutcome | None:
     """Esegue la richiesta in un thread, mostrando un'attesa. Mostra gli errori all'utente."""
-    worker = _Worker(plan, source, password, index)
+    worker = _Worker(plan, source, password, index, issuer_files)
     progress = QProgressDialog("Contatto il server della CA...", "", 0, 0, parent)
     progress.setCancelButton(None)
     progress.setWindowTitle("Verifica di revoca")
@@ -181,14 +192,68 @@ def _show_outcome(parent: QWidget, subject: str, outcome: CrlOutcome) -> None:
     _ResultDialog(parent, subject, outcome).exec()
 
 
+_CA_FILE_FILTER = "Certificati (*.cer *.crt *.pem *.der);;Tutti i file (*.*)"
+
+
+def _ask_issuer_file(
+    parent: QWidget, plan: RevocationPlan, retry_reason: str | None
+) -> Path | None:
+    """Chiede all'utente il file con il certificato della CA. None se rinuncia.
+
+    Il file viene solo letto dal disco: serve a verificare la firma della CRL e non viene
+    inviato da nessuna parte.
+    """
+    intro = (
+        "Il certificato dell'emittente non è nel file aperto.\n\n"
+        if retry_reason is None
+        else f"{retry_reason}\n\n"
+    )
+    box = QMessageBox(parent)
+    box.setIcon(QMessageBox.Icon.Question)
+    box.setWindowTitle("Serve il certificato della CA")
+    box.setText(
+        f"{intro}Per verificare la CRL serve il certificato dell'emittente:\n"
+        f"{plan.issuer_name}\n\n"
+        "Vuoi scegliere il file della CA (.cer, .crt, .pem, .der) sul tuo computer? "
+        "Il file viene solo letto, non viene inviato a nessuno."
+    )
+    choose = box.addButton("Scegli il file...", QMessageBox.ButtonRole.AcceptRole)
+    box.addButton("Annulla", QMessageBox.ButtonRole.RejectRole)
+    box.exec()
+    if box.clickedButton() is not choose:
+        return None
+    name, _ = QFileDialog.getOpenFileName(
+        parent, f"Certificato della CA: {plan.issuer_name}", "", _CA_FILE_FILTER
+    )
+    return Path(name) if name else None
+
+
 def run_revocation_check(
     parent: QWidget, source: Path, password: str | None, cert_index: int
 ) -> None:
-    try:
-        plan = plan_revocation_check(source, password, cert_index)
-    except CerToolError as exc:
-        QMessageBox.warning(parent, "Verifica non possibile", str(exc))
-        return
+    issuer_files: list[Path] = []
+    retry_reason: str | None = None
+    while True:
+        try:
+            plan = plan_revocation_check(source, password, cert_index, issuer_files)
+        except CerToolError as exc:
+            if not issuer_files:
+                QMessageBox.warning(parent, "Verifica non possibile", str(exc))
+                return
+            # l'ultimo file scelto non si può usare (illeggibile o non è un certificato)
+            issuer_files.pop()
+            retry_reason = f"Il file scelto non si può usare: {exc}"
+            plan = plan_revocation_check(source, password, cert_index, issuer_files)
+        if not plan.issuer_missing:
+            break
+        # manca l'emittente: invece di rinunciare, si chiede il file della CA
+        if issuer_files:
+            retry_reason = retry_reason or plan.problem
+        chosen = _ask_issuer_file(parent, plan, retry_reason)
+        if chosen is None:
+            return
+        issuer_files.append(chosen)
+        retry_reason = None
     if not plan.can_check_crl:
         QMessageBox.information(
             parent, "Verifica non possibile", plan.problem or "Nessun URL da contattare."
@@ -196,6 +261,6 @@ def run_revocation_check(
         return
     if not _confirm(parent, plan):
         return
-    outcome = _run_request(parent, plan, source, password, cert_index)
+    outcome = _run_request(parent, plan, source, password, cert_index, tuple(issuer_files))
     if outcome is not None:
         _show_outcome(parent, plan.subject, outcome)

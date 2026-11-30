@@ -161,6 +161,7 @@ class _Spy:
         self.messages: list[tuple[str, str]] = []
         self.confirmations: list[Any] = []
         self.requests = 0
+        self.issuer_files: list[tuple[Any, ...]] = []
 
 
 @pytest.fixture
@@ -185,8 +186,11 @@ def spy(monkeypatch: pytest.MonkeyPatch) -> _Spy:
 
 
 def _fake_check(spy: _Spy, outcome: CrlOutcome | Exception) -> Any:
-    def check(plan: Any, source: Any, password: Any, index: Any) -> CrlOutcome:
+    def check(
+        plan: Any, source: Any, password: Any, index: Any, extra_issuer_files: Any = ()
+    ) -> CrlOutcome:
         spy.requests += 1
+        spy.issuer_files.append(tuple(extra_issuer_files))
         if isinstance(outcome, Exception):
             raise outcome
         return outcome
@@ -242,22 +246,218 @@ def test_errore_imprevisto_non_viene_inghiottito(
         revocation_flow.run_revocation_check(MainWindow(), p12_file, "pw", 0)
 
 
-def test_certificato_senza_url_o_senza_emittente_non_chiede_conferma(
+def _leaf_without_issuer(tmp_path: Path) -> tuple[Path, x509.Certificate, rsa.RSAPrivateKey]:
+    """Un file con solo il certificato foglia; restituisce anche la CA e la sua chiave."""
+    ca_key = rsa.generate_private_key(65537, 2048)
+    ca = _cert("CA", ca_key, "CA", ca_key, urls=False)
+    leaf = _cert("Solo", ec.generate_private_key(ec.SECP256R1()), "CA", ca_key, urls=True)
+    path = tmp_path / "solo.pem"
+    path.write_bytes(leaf.public_bytes(serialization.Encoding.PEM))
+    return path, ca, ca_key
+
+
+def test_senza_url_non_si_chiede_la_ca_e_non_si_chiede_conferma(
     qapp: QApplication, tmp_path: Path, spy: _Spy, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    key = ec.generate_private_key(ec.SECP256R1())
     ca_key = rsa.generate_private_key(65537, 2048)
-    cert = _cert("Solo", key, "CA", ca_key, urls=True)  # emittente assente dal file
-    path = tmp_path / "solo.pem"
-    path.write_bytes(cert.public_bytes(serialization.Encoding.PEM))
-    asked: list[bool] = []
-    monkeypatch.setattr(
-        revocation_flow, "_confirm", lambda parent, plan: asked.append(True) or True
-    )
+    bare = _cert("Senza", ec.generate_private_key(ec.SECP256R1()), "CA", ca_key, urls=False)
+    path = tmp_path / "senza.pem"
+    path.write_bytes(bare.public_bytes(serialization.Encoding.PEM))
+    asked_ca: list[bool] = []
+    monkeypatch.setattr(revocation_flow, "_ask_issuer_file", lambda *a: asked_ca.append(True))
+    monkeypatch.setattr(revocation_flow, "_confirm", lambda parent, plan: True)
     revocation_flow.run_revocation_check(MainWindow(), path, None, 0)
-    assert asked == []
+    assert asked_ca == []  # inutile chiedere la CA: non c'è nessun indirizzo da contattare
     assert spy.messages[0][0] == "Verifica non possibile"
-    assert "emittente" in spy.messages[0][1]
+    assert "nessun punto di distribuzione" in spy.messages[0][1]
+    assert spy.requests == 0
+
+
+# --- emittente mancante: si chiede il file della CA ---
+
+
+def test_emittente_mancante_chiede_il_file_della_ca_e_prosegue(
+    qapp: QApplication, tmp_path: Path, spy: _Spy, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path, ca, _ = _leaf_without_issuer(tmp_path)
+    ca_file = tmp_path / "ca.cer"
+    ca_file.write_bytes(ca.public_bytes(serialization.Encoding.DER))
+    asked: list[tuple[str, str | None]] = []
+
+    def ask(parent: Any, plan: Any, retry_reason: Any) -> Path:
+        asked.append((plan.issuer_name, retry_reason))
+        return ca_file
+
+    confirmed: list[Any] = []
+
+    def confirm(parent: Any, plan: Any) -> bool:
+        confirmed.append(plan)
+        return True
+
+    monkeypatch.setattr(revocation_flow, "_ask_issuer_file", ask)
+    monkeypatch.setattr(revocation_flow, "_confirm", confirm)
+    monkeypatch.setattr(revocation_flow, "check_crl", _fake_check(spy, _outcome()))
+    revocation_flow.run_revocation_check(MainWindow(), path, None, 0)
+    assert asked == [("CN=CA", None)]  # l'utente vede quale CA serve
+    assert confirmed[0].can_check_crl  # il piano confermato è quello con la CA caricata
+    assert spy.issuer_files == [(ca_file,)]  # il file della CA arriva fino alla verifica
+    assert spy.shown[0][0] == "Solo"
+
+
+def test_annullando_la_scelta_della_ca_non_parte_nulla(
+    qapp: QApplication, tmp_path: Path, spy: _Spy, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path, _, _ = _leaf_without_issuer(tmp_path)
+    confirmed: list[bool] = []
+
+    def confirm(parent: Any, plan: Any) -> bool:
+        confirmed.append(True)
+        return True
+
+    monkeypatch.setattr(revocation_flow, "_ask_issuer_file", lambda *a: None)
+    monkeypatch.setattr(revocation_flow, "_confirm", confirm)
+    monkeypatch.setattr(revocation_flow, "check_crl", _fake_check(spy, _outcome()))
+    revocation_flow.run_revocation_check(MainWindow(), path, None, 0)
+    assert confirmed == []
+    assert spy.requests == 0
+    assert spy.messages == []  # rinuncia silenziosa: l'utente ha deciso di annullare
+
+
+def test_file_sbagliato_poi_quello_giusto(
+    qapp: QApplication, tmp_path: Path, spy: _Spy, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path, ca, _ = _leaf_without_issuer(tmp_path)
+    other_key = rsa.generate_private_key(65537, 2048)
+    wrong = tmp_path / "altra.cer"
+    wrong.write_bytes(
+        _cert("Altra CA", other_key, "Altra CA", other_key, urls=False).public_bytes(
+            serialization.Encoding.DER
+        )
+    )
+    right = tmp_path / "giusta.cer"
+    right.write_bytes(ca.public_bytes(serialization.Encoding.DER))
+    answers = iter([wrong, right])
+    reasons: list[str | None] = []
+
+    def ask(parent: Any, plan: Any, retry_reason: Any) -> Path:
+        reasons.append(retry_reason)
+        return next(answers)
+
+    monkeypatch.setattr(revocation_flow, "_ask_issuer_file", ask)
+    monkeypatch.setattr(revocation_flow, "_confirm", lambda parent, plan: True)
+    monkeypatch.setattr(revocation_flow, "check_crl", _fake_check(spy, _outcome()))
+    revocation_flow.run_revocation_check(MainWindow(), path, None, 0)
+    assert reasons[0] is None
+    assert "non contiene il certificato dell'emittente" in str(reasons[1])  # spiega l'errore
+    assert spy.issuer_files == [(wrong, right)]
+
+
+def test_file_che_non_e_un_certificato_poi_quello_giusto(
+    qapp: QApplication, tmp_path: Path, spy: _Spy, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path, ca, _ = _leaf_without_issuer(tmp_path)
+    junk = tmp_path / "x.txt"
+    junk.write_text("non sono un certificato")
+    right = tmp_path / "ca.cer"
+    right.write_bytes(ca.public_bytes(serialization.Encoding.DER))
+    answers = iter([junk, right])
+    reasons: list[str | None] = []
+
+    def ask(parent: Any, plan: Any, retry_reason: Any) -> Path:
+        reasons.append(retry_reason)
+        return next(answers)
+
+    monkeypatch.setattr(revocation_flow, "_ask_issuer_file", ask)
+    monkeypatch.setattr(revocation_flow, "_confirm", lambda parent, plan: True)
+    monkeypatch.setattr(revocation_flow, "check_crl", _fake_check(spy, _outcome()))
+    revocation_flow.run_revocation_check(MainWindow(), path, None, 0)
+    assert "non si può usare" in str(reasons[1])
+    assert spy.issuer_files == [(right,)]  # il file inutilizzabile è stato scartato
+
+
+def test_la_scelta_della_ca_non_apre_connessioni_ne_conferma_da_sola(
+    qapp: QApplication, tmp_path: Path, spy: _Spy, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Anche dopo aver caricato la CA, senza conferma sugli URL non parte nulla."""
+    path, ca, _ = _leaf_without_issuer(tmp_path)
+    ca_file = tmp_path / "ca.cer"
+    ca_file.write_bytes(ca.public_bytes(serialization.Encoding.DER))
+    monkeypatch.setattr(revocation_flow, "_ask_issuer_file", lambda *a: ca_file)
+    monkeypatch.setattr(revocation_flow, "_confirm", lambda parent, plan: False)
+    monkeypatch.setattr(revocation_flow, "check_crl", _fake_check(spy, _outcome()))
+    revocation_flow.run_revocation_check(MainWindow(), path, None, 0)
+    assert spy.requests == 0
+
+
+# --- la finestra che chiede il file ---
+
+
+class _FakeAskBox(QMessageBox):
+    clicked_text = "Scegli il file..."
+    shown_text = ""
+
+    def exec(self) -> int:
+        type(self).shown_text = self.text()
+        for button in self.buttons():
+            if button.text() == type(self).clicked_text:
+                self._clicked = button
+        return 0
+
+    def clickedButton(self) -> Any:  # noqa: N802
+        return getattr(self, "_clicked", None)
+
+
+def _plan_missing(tmp_path: Path) -> Any:
+    from certool.services.revocation import plan_revocation_check
+
+    path, _, _ = _leaf_without_issuer(tmp_path)
+    return plan_revocation_check(path, None, 0)
+
+
+def test_la_finestra_nomina_la_ca_richiesta_e_apre_il_browser_dei_file(
+    qapp: QApplication, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    plan = _plan_missing(tmp_path)
+    picked = str(tmp_path / "scelto.cer")
+    dialog_calls: list[tuple[str, str]] = []
+
+    def get_open(parent: Any, title: str, directory: str, file_filter: str) -> tuple[str, str]:
+        dialog_calls.append((title, file_filter))
+        return picked, ""
+
+    _FakeAskBox.clicked_text = "Scegli il file..."
+    monkeypatch.setattr(revocation_flow, "QMessageBox", _FakeAskBox)
+    monkeypatch.setattr(revocation_flow.QFileDialog, "getOpenFileName", get_open)
+    result = revocation_flow._ask_issuer_file(MainWindow(), plan, None)
+    assert result == Path(picked)
+    text = _FakeAskBox.shown_text
+    assert "CN=CA" in text  # il nome della CA da cercare
+    assert "non è nel file aperto" in text
+    assert "solo letto" in text  # rassicura: il file non viene inviato
+    assert "CN=CA" in dialog_calls[0][0]
+    assert "*.cer" in dialog_calls[0][1]  # filtro sui file di certificato
+
+
+def test_la_finestra_mostra_il_motivo_del_nuovo_tentativo(
+    qapp: QApplication, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    plan = _plan_missing(tmp_path)
+    _FakeAskBox.clicked_text = "Annulla"
+    monkeypatch.setattr(revocation_flow, "QMessageBox", _FakeAskBox)
+    revocation_flow._ask_issuer_file(MainWindow(), plan, "Il file scelto non contiene l'emittente.")
+    assert _FakeAskBox.shown_text.startswith("Il file scelto non contiene l'emittente.")
+
+
+def test_annulla_nella_finestra_o_nel_browser_restituisce_nessun_file(
+    qapp: QApplication, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    plan = _plan_missing(tmp_path)
+    monkeypatch.setattr(revocation_flow, "QMessageBox", _FakeAskBox)
+    _FakeAskBox.clicked_text = "Annulla"
+    assert revocation_flow._ask_issuer_file(MainWindow(), plan, None) is None
+    _FakeAskBox.clicked_text = "Scegli il file..."
+    monkeypatch.setattr(revocation_flow.QFileDialog, "getOpenFileName", lambda *a, **k: ("", ""))
+    assert revocation_flow._ask_issuer_file(MainWindow(), plan, None) is None
 
 
 def test_il_testo_di_conferma_elenca_gli_url_e_dice_cosa_non_viene_inviato(

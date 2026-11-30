@@ -129,7 +129,9 @@ def test_piano_senza_emittente_nel_file(pki: dict[str, Any], tmp_path: Path) -> 
     plan = plan_revocation_check(_p12(tmp_path, pki, with_ca=False), "pw", 0)
     assert not plan.can_check_crl
     assert plan.problem is not None
-    assert "emittente non è nel file" in plan.problem
+    assert "emittente (CN=CA) non è nel file" in plan.problem
+    assert plan.issuer_missing  # l'utente può rimediare scegliendo il file della CA
+    assert plan.issuer_name == "CN=CA"
 
 
 def test_piano_per_una_radice_autofirmata(pki: dict[str, Any], tmp_path: Path) -> None:

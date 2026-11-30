@@ -7,7 +7,7 @@ scritti nel certificato; non viene inviato nulla del certificato, né chiavi o p
 """
 
 import logging
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
@@ -63,6 +63,10 @@ class RevocationPlan:
     ocsp_urls: tuple[str, ...]
     unsupported_urls: tuple[str, ...]  # nel certificato, ma non contattabili (es. ldap://)
     problem: str | None  # motivo per cui la verifica non si può fare, se c'è
+    # True se l'unico ostacolo è l'assenza del certificato dell'emittente: si può rimediare
+    # chiedendo all'utente il file della CA
+    issuer_missing: bool = False
+    issuer_name: str = ""  # nome dell'emittente atteso, da mostrare per scegliere il file giusto
 
     @property
     def can_check_crl(self) -> bool:
@@ -88,39 +92,81 @@ def _subject_label(cert: x509.Certificate) -> str:
     return str(names[0].value) if names else cert.subject.rfc4514_string()
 
 
+@dataclass(frozen=True)
+class _IssuerLookup:
+    issuer: x509.Certificate | None
+    problem: str | None  # perché l'emittente non c'è
+    missing: bool  # True se manca soltanto: si può rimediare scegliendo il file della CA
+
+
+def _load_with_extra_issuers(
+    source: Path, password: str | None, extra_issuer_files: Sequence[Path]
+) -> tuple[list[x509.Certificate], int]:
+    """(tutti i certificati, quanti sono quelli del file principale).
+
+    Dopo quelli del file principale vengono i certificati dei file di CA scelti dall'utente.
+
+    I file aggiuntivi servono SOLO a trovare l'emittente: restano in coda, così gli indici
+    dei certificati del file principale non cambiano. Si leggono dal disco, mai dalla rete.
+    """
+    certs = _load_certificates(source, password)
+    main_count = len(certs)
+    for path in extra_issuer_files:
+        certs.extend(load_certificates(read_file(path)))
+    return certs, main_count
+
+
 def _find_issuer(
-    certs: list[x509.Certificate], index: int
-) -> tuple[x509.Certificate | None, str | None]:
-    """(certificato dell'emittente, motivo per cui manca) per `certs[index]`."""
+    certs: list[x509.Certificate], index: int, extra_loaded: bool = False
+) -> _IssuerLookup:
+    """Cerca il certificato che ha firmato `certs[index]` tra tutti quelli disponibili."""
     link = verify_chain(certs).links[index]
     if link.status is LinkStatus.SELF_SIGNED_OK:
-        return None, "È una radice autofirmata: non ha uno stato di revoca da verificare."
+        problem = "È una radice autofirmata: non ha uno stato di revoca da verificare."
+        return _IssuerLookup(None, problem, False)
     if link.status is LinkStatus.ISSUER_MISSING:
-        return None, (
-            "Il certificato dell'emittente non è nel file: servono entrambi. "
-            "Apri un file che contenga anche la catena (per esempio il P12 completo)."
-        )
+        issuer_name = certs[index].issuer.rfc4514_string()
+        if extra_loaded:
+            problem = f"Il file scelto non contiene il certificato dell'emittente ({issuer_name})."
+        else:
+            problem = f"Il certificato dell'emittente ({issuer_name}) non è nel file."
+        return _IssuerLookup(None, problem, True)
     if link.status is LinkStatus.SIGNATURE_INVALID or link.issuer_index is None:
-        return None, "Il certificato dell'emittente nel file non ha firmato questo certificato."
-    return certs[link.issuer_index], None
+        problem = "Il certificato dell'emittente nel file non ha firmato questo certificato."
+        return _IssuerLookup(None, problem, False)
+    return _IssuerLookup(certs[link.issuer_index], None, False)
 
 
-def plan_revocation_check(source: Path, password: str | None, cert_index: int) -> RevocationPlan:
-    """Prepara il controllo SENZA usare la rete: legge il file e raccoglie gli URL."""
-    certs = _load_certificates(source, password)
-    if not 0 <= cert_index < len(certs):
+def plan_revocation_check(
+    source: Path,
+    password: str | None,
+    cert_index: int,
+    extra_issuer_files: Sequence[Path] = (),
+) -> RevocationPlan:
+    """Prepara il controllo SENZA usare la rete: legge i file e raccoglie gli URL.
+
+    Se l'emittente non è nel file il piano lo segnala (`issuer_missing`): l'interfaccia può
+    chiedere all'utente il file della CA e rifare il piano passandolo in `extra_issuer_files`.
+    """
+    certs, main_count = _load_with_extra_issuers(source, password, extra_issuer_files)
+    if not 0 <= cert_index < main_count:
         raise RevocationError("Il certificato richiesto non è presente nel file.")
     cert = certs[cert_index]
     urls = revocation_urls(cert)
-    _, problem = _find_issuer(certs, cert_index)
-    if problem is None and not urls.crl:
-        problem = "Il certificato non indica nessun punto di distribuzione della CRL (http/https)."
+    lookup = _find_issuer(certs, cert_index, bool(extra_issuer_files))
+    problem, issuer_missing = lookup.problem, lookup.missing
+    no_urls = "Il certificato non indica nessun punto di distribuzione della CRL (http/https)."
+    if not urls.crl and (problem is None or issuer_missing):
+        # inutile chiedere il file della CA se poi non c'è nessun indirizzo da contattare
+        problem, issuer_missing = no_urls, False
     return RevocationPlan(
         subject=_subject_label(cert),
         crl_urls=urls.crl,
         ocsp_urls=urls.ocsp,
         unsupported_urls=urls.unsupported,
         problem=problem,
+        issuer_missing=issuer_missing,
+        issuer_name=cert.issuer.rfc4514_string(),
     )
 
 
@@ -130,21 +176,26 @@ def check_crl(
     password: str | None,
     cert_index: int,
     *,
+    extra_issuer_files: Sequence[Path] = (),
     fetch: Fetcher = network.fetch,
     now: datetime | None = None,
 ) -> CrlOutcome:
     """Scarica la CRL e valuta lo stato del certificato. USA LA RETE.
 
     Da chiamare solo dopo la conferma dell'utente sul `plan`. Contatta solo gli URL del
-    piano che compaiono davvero nel certificato.
+    piano che compaiono davvero nel certificato. `extra_issuer_files` sono gli stessi file
+    di CA usati per costruire il piano.
     """
     if not plan.can_check_crl:
         raise RevocationError(plan.problem or "Nessun URL della CRL da contattare.")
-    certs = _load_certificates(source, password)
+    certs, main_count = _load_with_extra_issuers(source, password, extra_issuer_files)
+    if not 0 <= cert_index < main_count:
+        raise RevocationError("Il certificato richiesto non è presente nel file.")
     cert = certs[cert_index]
-    issuer, problem = _find_issuer(certs, cert_index)
+    lookup = _find_issuer(certs, cert_index, bool(extra_issuer_files))
+    issuer = lookup.issuer
     if issuer is None:
-        raise RevocationError(problem or "Emittente non trovato.")
+        raise RevocationError(lookup.problem or "Emittente non trovato.")
     allowed = set(revocation_urls(cert).crl)
     urls = [u for u in plan.crl_urls if u in allowed]
     if not urls:
