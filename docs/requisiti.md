@@ -46,7 +46,8 @@ Claude Code legge questo documento e prepara un piano di sviluppo, approvato da 
 ## Vincoli di sicurezza
 
 - Tutto funziona in locale: nessuna chiave, certificato o password passa da servizi online né da connessioni di rete.
-- Unica eccezione, esplicita e controllata dall'utente: la verifica dello stato di revoca (funzione 7). Parte solo su richiesta esplicita, contatta unicamente gli URL scritti nel certificato (AIA per l'OCSP, punti di distribuzione per la CRL) e invia al massimo il certificato e quello dell'emittente, mai chiavi o password. Nessun'altra funzione usa la rete.
+- Unica eccezione, esplicita e controllata dall'utente: la verifica dello stato di revoca (funzione 7). Parte solo su richiesta esplicita, contatta unicamente gli URL scritti nel certificato (AIA per l'OCSP, punti di distribuzione per la CRL) e invia al massimo il certificato e quello dell'emittente, mai chiavi o password. Nessun'altra funzione usa la rete, a parte la seconda eccezione qui sotto.
+- Seconda eccezione (dalla fetta 25b): lo scarico della Trusted List UE (funzione 9). Parte solo su richiesta esplicita, contatta unicamente gli indirizzi ufficiali UE (LOTL e puntatori in essa contenuti), con elenco degli indirizzi e conferma; non invia nulla dell'utente. L'importazione da file locale resta sempre possibile.
 - Le password non vengono mai scritte nei log, né in file temporanei, né passate come argomenti di comandi.
 - Le chiavi private restano in memoria il minimo indispensabile e non vengono salvate se non su richiesta esplicita dell'utente.
 - Nessuna telemetria.
@@ -95,8 +96,25 @@ Claude Code legge questo documento e prepara un piano di sviluppo, approvato da 
 - Un avviso segnala le CRL scadute. Non c'è avviso per quelle prossime alla scadenza: i tempi di rinnovo delle CRL sono stretti per natura.
 - Il codice di rete sta in un modulo separato del livello infrastruttura, con timeout, gestione degli errori e test con risposte simulate.
 
+### 8. CRL, risposte OCSP e marche temporali (RFC 3161)
+- Lettura e analisi di CRL, risposte OCSP e marche temporali, con viste uniformi a quelle dei certificati (Riepilogo, Tutti i campi, Testo, ASN.1). Le CRL esistenti sono solo in lettura.
+- Verifica delle marche temporali (firma, certificato della TSA, impronta di un file). Nessuna creazione di marche.
+- Creazione di CRL nuove da certificato e chiave della CA.
+
+### 9. Conformità e fiducia
+- Controlli di conformità ETSI (serie EN 319 412): QCStatements, policy OID, key usage, SAN, con elenco dei controlli ed esito. Le regole derivano da un catalogo scritto e rivisto dall'utente (`docs/controlli-etsi.md`).
+- Validazione del percorso di certificazione fino alla radice (RFC 5280), con ancore di fiducia scelte dall'utente.
+- Verifica, tramite la Trusted List UE, che l'emittente sia un QTSP qualificato alla data indicata; lista importata da file o scaricata su richiesta.
+- Rapporto di qualificazione esportabile.
+
+### 10. Apertura e confronto
+- Rilevamento automatico del formato di un file trascinato nella finestra (PEM, DER, Base64, P12 e altri tipi).
+- Confronto tra due certificati con le differenze evidenziate campo per campo.
+
+### 11. File firmati (da valutare per ultima)
+- Verifica di CAdES, PAdES e XAdES.
+
 ## Idee per dopo
-- Confronto tra due certificati.
 - Altre funzioni che emergono con l'uso.
 
 ## Questioni aperte

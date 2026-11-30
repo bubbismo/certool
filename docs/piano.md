@@ -26,6 +26,65 @@ Decisioni: Python 3.12, venv + pip, PySide6-Essentials, PyInstaller `--onefile`.
 | 14a | Revoca: modulo di rete, verifica via CRL, conferma dell'utente, test di architettura sulla rete | fatta |
 | 14a-bis | Miglioria richiesta: se manca l'emittente, chiedere il file della CA con il browser dei file | fatta |
 | 14b | Revoca: verifica via OCSP (richiesta, risposta, firma, validità) | fatta |
+| 15 | Rilevamento automatico del formato e instradamento alla vista giusta (`core/detect.py`, `services/opening.py`) | da fare |
+| 16 | Confronto tra due certificati, differenze campo per campo (`core/diff.py`) | da fare |
+| 17 | CRL: lettura e analisi (schede come i certificati, ASN.1, ricerca per seriale, firma) | da fare |
+| 18 | Risposte OCSP da file (stesse schede) e salvataggio delle risposte dai controlli di revoca | da fare |
+| 19 | Marche temporali RFC 3161: lettura e verifica (introduce `asn1crypto`) | da fare |
+| 20 | Creazione di CRL nuove (da certificato e chiave della CA, con voci revocate indicate dall'utente) | da fare |
+| 21 | ~~Richieste di marca temporale~~ | eliminata (richiesta utente) |
+| 22 | Conformità ETSI: motore dei controlli + primo set (QCStatements, policy, key usage, SAN) | da fare, dopo il catalogo `docs/controlli-etsi.md` |
+| 23 | Conformità ETSI: profili completi (412-2/-3/-4, PSD2, QSCD, suite crittografiche) | da fare |
+| 24 | Validazione del percorso di certificazione (RFC 5280), offline, ancore di fiducia scelte dall'utente | da fare |
+| 24b | Revoca lungo il percorso (da chiarire con l'utente) | da definire |
+| 25a | Trusted List UE: importazione da file XML e ricerca dell'emittente | da fare |
+| 25b | Trusted List UE: scarico dalla rete (seconda eccezione di rete) | da fare |
+| 25c | Trusted List UE: verifica della firma della lista | da valutare |
+| 26 | Rapporto di qualificazione (unisce 22–25), esportabile | da fare |
+| 27 | Verifica CAdES (.p7m/.p7s) | da valutare per ultima |
+| 28 | Verifica PAdES | da valutare per ultima |
+| 29 | Verifica XAdES | da valutare per ultima |
+
+Ordine concordato: 15, 16 → 17, 18, 19 → 22, 23 → 24, 25, 26 → 20 → 27, 28, 29. Dopo la 27 si fa una pausa di verifica prima di proseguire. Resta aperta la riga «altre funzioni che emergono con l'uso».
+
+## Fasi 15–29: nuove funzioni
+
+**Decisioni prese.**
+1. Nuova dipendenza `asn1crypto` (fetta 19). Per `lxml`/`defusedxml` (25, 29) e per una libreria PDF (28) si decide quando ci si arriva.
+2. La Trusted List UE può essere scaricata dalla rete (fetta 25b) come seconda eccezione, alle stesse condizioni della revoca: solo su richiesta, solo verso gli indirizzi ufficiali UE (LOTL e puntatori in essa contenuti), con elenco e conferma. L'importazione da file locale resta sempre possibile.
+3. Nessuna creazione di marche temporali (né richieste .tsq né emissione come TSA): solo lettura e verifica.
+4. Le regole ETSI (EN 319 412) le scrive Dave in un documento (`docs/controlli-etsi.md`), da rivedere prima della fetta 22. Senza quel documento la 22 non parte.
+5. CRL: le CRL esistenti sono solo in lettura. Non esiste l'aggiunta di revoche a una CRL esistente; la fetta 20 crea solo CRL nuove.
+
+**Regole comuni.** Un ramo per fetta, test con solo materiale generato, ruff e mypy puliti, un test di architettura per ogni nuova regola. La scheda ASN.1 si estende a CRL, OCSP e marche temporali riusando `core/asn1_dump.py`. Per le liste dei controlli e le tabelle di confronto si riusano `DetailNode` e le viste ad albero esistenti.
+
+**Fetta 15 – Rilevamento del formato.** `core/detect.py` riconosce P12, PEM, DER, Base64 e il tipo di contenuto (certificato, CSR, CRL, risposta OCSP, marca temporale, CMS, PDF, XML) a prescindere dall'estensione. `services/opening.py` instrada; i tipi non ancora gestiti danno un messaggio chiaro. Test: matrice formati × estensioni sbagliate, file troncati o vuoti, Base64 senza intestazioni, simulazione del trascinamento. Fine: trascinando un file noto si apre la vista corretta.
+
+**Fetta 16 – Confronto.** `core/diff.py`, `services/comparison.py`, `ui/compare_flow.py`. Campi uguali / diversi / solo in A / solo in B, evidenziati, filtro «solo differenze», esportazione in testo. Test: rinnovo, estensioni in ordine diverso, chiavi di tipo diverso, certificati identici.
+
+**Fetta 17 – CRL.** Schede Riepilogo / Tutti i campi / Testo / ASN.1, elenco dei revocati con ricerca per seriale, verifica della firma con il file della CA. Test: CRL grandi, delta CRL, estensioni IDP/AKI/Freshest.
+
+**Fetta 18 – OCSP da file.** Stesse schede; «Salva la risposta» dai controlli di revoca. Test: tutti gli stati, firma dell'emittente o di un delegato.
+
+**Fetta 19 – Marche temporali.** `core/timestamp.py`, `services/timestamp.py`: contenuto (TSTInfo), certificato della TSA, firma, confronto con l'impronta di un file scelto, scheda ASN.1. Test: marche generate dai test con una TSA di prova, controllo incrociato con `openssl ts -verify` se presente.
+
+**Fetta 20 – Creazione di CRL.** Da certificato e chiave della CA: validità, numero progressivo, voci revocate indicate dall'utente (seriale, data, motivo), AKI e CRL number, hash. Round-trip con la fetta 17 e `openssl crl -verify`.
+
+**Fetta 22 – Motore dei controlli ETSI.** Ogni controllo ha identificativo, riferimento alla norma, gravità, applicabilità ed esito (conforme / non conforme / avviso / non applicabile / non verificabile). Scheda «Conformità» con filtro e motivazione. I controlli sono un catalogo versionato, non codice sparso.
+
+**Fetta 23 – Profili completi.** Persona fisica, persona giuridica, sito web, PSD2, QSCD, suite crittografiche; scelta automatica del profilo dalle QcType e dalle policy, con segnalazione delle incoerenze.
+
+**Fetta 24 – Percorso di certificazione.** Validazione RFC 5280 offline: firme, validità a una data scelta, basicConstraints/pathLen, key usage, name constraints, estensioni critiche sconosciute, algoritmi. Ancore di fiducia scelte dall'utente (nessuna fiducia implicita nell'archivio di Windows). Esito per ogni anello. Confronto con `openssl verify`.
+
+**Fetta 24b – Revoca lungo il percorso.** Riuso della fetta 14 per ogni anello della catena, con una sola conferma. Da chiarire con l'utente prima di partire.
+
+**Fetta 25 – Trusted List UE.** 25a: importazione dei file XML, indice dei servizi (tipo, stato nel tempo, identità digitale), risposta «l'emittente è un QTSP qualificato a quella data». 25b: scarico (seconda eccezione di rete, vedi decisione 2). 25c: verifica della firma XML della lista; finché non c'è, una lista non verificata è etichettata come tale.
+
+**Fetta 26 – Rapporto di qualificazione.** Un solo rapporto (testo/HTML) con controlli ETSI, percorso e Trusted List.
+
+**Fette 27–29 – File firmati.** CAdES (controllo incrociato con `openssl cms -verify`), poi PAdES, poi XAdES (la più rischiosa, decisione dopo aver visto le prime due).
+
+**Rischi.** Cataloghi ETSI e Trusted List cambiano nel tempo (dati versionati); `lxml`/librerie PDF aumentano la dimensione dell'exe (ora circa 40 MB, da riprovare la build); fiducia solo nelle ancore scelte dall'utente.
 
 ## Fetta 14: stato di revoca (OCSP e CRL)
 
