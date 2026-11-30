@@ -2,6 +2,7 @@
 
 from pathlib import Path
 
+from PySide6.QtCore import QEventLoop, Qt, QThread
 from PySide6.QtGui import QBrush, QColor
 from PySide6.QtWidgets import (
     QDialog,
@@ -10,7 +11,10 @@ from PySide6.QtWidgets import (
     QHBoxLayout,
     QHeaderView,
     QLabel,
+    QListWidget,
+    QListWidgetItem,
     QMessageBox,
+    QProgressDialog,
     QPushButton,
     QTableWidget,
     QTableWidgetItem,
@@ -29,6 +33,12 @@ from certool.services.trustlist import (
     lookup_issuer,
     remove_trust_list,
     save_lookup_text,
+)
+from certool.services.trustlist_download import (
+    DownloadPlan,
+    DownloadResult,
+    download_trust_lists,
+    plan_download,
 )
 
 _RED, _AMBER = QColor(217, 48, 37, 70), QColor(227, 148, 0, 70)
@@ -83,9 +93,13 @@ class TrustListDialog(QDialog):
         row = QHBoxLayout()
         add = QPushButton("Importa da file...")
         add.clicked.connect(self._import)
+        self.download_button = QPushButton("Scarica dalla rete...")
+        self.download_button.setToolTip("Contatta la rete solo dopo la tua conferma")
+        self.download_button.clicked.connect(self._download)
         self.remove_button = QPushButton("Rimuovi la selezionata")
         self.remove_button.clicked.connect(self._remove)
         row.addWidget(add)
+        row.addWidget(self.download_button)
         row.addWidget(self.remove_button)
         row.addStretch()
         layout.addLayout(row)
@@ -138,6 +152,26 @@ class TrustListDialog(QDialog):
                     f"{_date(replaced.issued)}.",
                 )
         self.refresh()
+
+    def _download(self) -> None:
+        plan = plan_download()
+        chosen = _ask_download(self, plan)
+        if chosen is None:
+            return
+        results = _run_download(self, chosen)
+        if results is None:
+            return
+        DownloadResultDialog(self, results).exec()
+        self.refresh()
+        only_lotl = len(chosen.items) == 1 and chosen.items[0].is_lotl
+        if only_lotl and results and results[0].ok:
+            # la lista principale è appena arrivata: i Paesi si scaricano con un nuovo consenso
+            follow = plan_download()
+            if len(follow.items) > 1 and (picked := _ask_download(self, follow)) is not None:
+                more = _run_download(self, picked)
+                if more is not None:
+                    DownloadResultDialog(self, more).exec()
+                    self.refresh()
 
     def _remove(self) -> None:
         rows = self.table.selectionModel().selectedRows()
@@ -244,3 +278,144 @@ def run_issuer_lookup(parent: QWidget, result: InspectionResult, row: int, subje
         QMessageBox.warning(parent, "Ricerca non possibile", str(exc))
         return
     IssuerDialog(parent, report, subject).exec()
+
+
+# --- scarico dalla rete (seconda eccezione di rete: solo su richiesta e con consenso) ---
+
+
+class DownloadConsentDialog(QDialog):
+    """Elenca gli indirizzi che verrebbero contattati e chiede il consenso. Predefinito: Annulla."""
+
+    def __init__(self, parent: QWidget, plan: DownloadPlan) -> None:
+        super().__init__(parent)
+        self._plan = plan
+        self.setWindowTitle("Contattare la rete?")
+        self.resize(760, 520)
+        layout = QVBoxLayout(self)
+        intro = (
+            "Verranno scaricate le liste di fiducia dagli indirizzi qui sotto: la lista "
+            "principale europea e i puntatori che contiene. Togli la spunta agli indirizzi "
+            "che non vuoi contattare."
+            if plan.lotl_known
+            else "Verrà scaricata la lista principale europea (LOTL). Poi potrai scaricare le "
+            "liste dei Paesi che contiene, con una nuova conferma."
+        )
+        label = QLabel(intro)
+        label.setWordWrap(True)
+        layout.addWidget(label)
+        self.listing = QListWidget()
+        for item in plan.items:
+            suffix = "" if item.encrypted else "  (NON cifrato: http)"
+            entry = QListWidgetItem(f"{item.territory} - {item.operator}\n    {item.url}{suffix}")
+            entry.setFlags(entry.flags() | Qt.ItemFlag.ItemIsUserCheckable)
+            entry.setCheckState(Qt.CheckState.Checked)
+            entry.setData(Qt.ItemDataRole.UserRole, item.url)
+            self.listing.addItem(entry)
+        self.listing.itemChanged.connect(self._refresh)
+        layout.addWidget(self.listing)
+        note = QLabel(
+            "<b>Cosa viaggia.</b> Una normale richiesta web per ciascun indirizzo: non viene "
+            "inviato nulla dei tuoi certificati né altri dati, ma i server vedono il tuo "
+            "indirizzo IP. <b>La firma XML delle liste scaricate non viene verificata</b>: "
+            "contano solo se ti fidi dell'indirizzo da cui arrivano."
+        )
+        note.setWordWrap(True)
+        layout.addWidget(note)
+        buttons = QDialogButtonBox()
+        self.contact = buttons.addButton(
+            "Contatta i server", QDialogButtonBox.ButtonRole.AcceptRole
+        )
+        self.cancel = buttons.addButton("Annulla", QDialogButtonBox.ButtonRole.RejectRole)
+        self.cancel.setDefault(True)  # un Invio distratto non contatta nulla
+        self.cancel.setAutoDefault(True)
+        self.contact.setAutoDefault(False)
+        buttons.accepted.connect(self.accept)
+        buttons.rejected.connect(self.reject)
+        layout.addWidget(buttons)
+        self._refresh()
+
+    def selected_urls(self) -> list[str]:
+        return [
+            str(self.listing.item(i).data(Qt.ItemDataRole.UserRole))
+            for i in range(self.listing.count())
+            if self.listing.item(i).checkState() == Qt.CheckState.Checked
+        ]
+
+    def chosen_plan(self) -> DownloadPlan:
+        return self._plan.restricted_to(self.selected_urls())
+
+    def _refresh(self) -> None:
+        self.contact.setEnabled(bool(self.selected_urls()))
+
+
+def _ask_download(parent: QWidget, plan: DownloadPlan) -> DownloadPlan | None:
+    dialog = DownloadConsentDialog(parent, plan)
+    if dialog.exec() != QDialog.DialogCode.Accepted:
+        return None
+    return dialog.chosen_plan()
+
+
+class _DownloadWorker(QThread):
+    def __init__(self, plan: DownloadPlan) -> None:
+        super().__init__()
+        self._plan = plan
+        self.results: tuple[DownloadResult, ...] = ()
+        self.error: Exception | None = None
+
+    def run(self) -> None:
+        try:
+            self.results = download_trust_lists(self._plan)
+        except Exception as exc:  # noqa: BLE001 - riportata al thread principale
+            self.error = exc
+
+
+def _run_download(parent: QWidget, plan: DownloadPlan) -> tuple[DownloadResult, ...] | None:
+    worker = _DownloadWorker(plan)
+    progress = QProgressDialog("Scarico le liste di fiducia...", "", 0, 0, parent)
+    progress.setCancelButton(None)
+    progress.setWindowTitle("Liste di fiducia UE")
+    progress.setWindowModality(Qt.WindowModality.WindowModal)
+    progress.setMinimumDuration(0)
+    loop = QEventLoop()
+    worker.finished.connect(loop.quit)
+    worker.start()
+    progress.show()
+    loop.exec()
+    worker.wait()
+    progress.close()
+    if worker.error is not None:
+        if not isinstance(worker.error, CerToolError):
+            raise worker.error  # errore imprevisto: lo gestisce il gestore globale
+        QMessageBox.warning(parent, "Scarico non riuscito", str(worker.error))
+        return None
+    return worker.results
+
+
+class DownloadResultDialog(QDialog):
+    def __init__(self, parent: QWidget, results: tuple[DownloadResult, ...]) -> None:
+        super().__init__(parent)
+        self.setWindowTitle("Liste scaricate")
+        self.resize(820, 380)
+        layout = QVBoxLayout(self)
+        ok = sum(1 for r in results if r.ok)
+        self.summary = QLabel(f"{ok} liste su {len(results)} scaricate e importate.")
+        layout.addWidget(self.summary)
+        self.table = QTableWidget(len(results), 3)
+        self.table.setHorizontalHeaderLabels(["Paese", "Esito", "Dettaglio"])
+        self.table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
+        self.table.verticalHeader().setVisible(False)
+        self.table.horizontalHeader().setSectionResizeMode(2, QHeaderView.ResizeMode.Stretch)
+        self.table.setColumnWidth(0, 70)
+        self.table.setColumnWidth(1, 90)
+        for row, result in enumerate(results):
+            values = [result.item.territory, "ok" if result.ok else "non riuscito", result.message]
+            for column, text in enumerate(values):
+                cell = QTableWidgetItem(text)
+                cell.setToolTip(text)
+                if not result.ok:
+                    cell.setBackground(QBrush(_RED))
+                self.table.setItem(row, column, cell)
+        layout.addWidget(self.table)
+        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Close)
+        buttons.rejected.connect(self.reject)
+        layout.addWidget(buttons)

@@ -1,7 +1,9 @@
 """Accesso alla rete: l'UNICO modulo di CerTool autorizzato a usarla.
 
-La rete serve solo alla verifica di revoca (CRL e OCSP), solo su richiesta esplicita
-dell'utente e solo verso gli URL scritti nel certificato (vedi docs/requisiti.md, funzione 7).
+La rete serve solo a due funzioni, solo su richiesta esplicita dell'utente e dopo il suo
+consenso: la verifica di revoca (CRL e OCSP, solo verso gli URL scritti nel certificato) e lo
+scarico delle liste di fiducia UE (solo la lista principale e i suoi puntatori). Vedi
+docs/requisiti.md, funzioni 7 e 9.
 Un test di architettura impedisce a qualsiasi altro modulo di importare librerie di rete.
 
 Garanzie:
