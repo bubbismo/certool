@@ -472,13 +472,20 @@ def test_c03_tipi_della_table_1(bits: tuple[str, ...], kind: str) -> None:
         (("digital_signature", "data_encipherment"), True),
         (("digital_signature", "key_cert_sign"), True),
         (("digital_signature", "crl_sign"), True),
-        (("content_commitment", "key_encipherment", "key_agreement"), True),
     ],
 )
 def test_c03_combinazioni_non_ammesse(bits: tuple[str, ...], derived: bool) -> None:
     f = finding(make_cert(ku=bits), "C-03")
     assert f.verdict is V.FAIL  # type: ignore[attr-defined]
     assert (f.basis.value == "derivata") is derived  # type: ignore[attr-defined]
+
+
+def test_c03_cifratura_e_accordo_insieme_e_un_avviso() -> None:
+    """Interpretazione mia della Table 1: avviso, non non conformità."""
+    bits = ("content_commitment", "key_encipherment", "key_agreement")
+    f = finding(make_cert(ku=bits), "C-03")
+    assert f.verdict is V.WARN and f.basis.value == "derivata"  # type: ignore[attr-defined]
+    assert "interpretazione" in f.found  # type: ignore[attr-defined]
 
 
 def test_c03_assente() -> None:
@@ -534,7 +541,8 @@ def test_c11_subject_directory_attributes() -> None:
     assert verdicts(ok)["C-11"] is V.PASS
     bad = make_cert(extra=[(_sda("2.5.4.3"), False)])
     f = finding(bad, "C-11")
-    assert f.verdict is V.FAIL and f.basis.value == "derivata"  # type: ignore[attr-defined]
+    assert f.verdict is V.WARN and f.basis.value == "derivata"  # type: ignore[attr-defined]
+    assert "scelta dello strumento" in f.found  # type: ignore[attr-defined]
 
 
 def test_c12_nome_aggiuntivo() -> None:
@@ -645,7 +653,7 @@ def test_e07_qctype() -> None:
         ([("http://x.test/en.pdf", "en")], V.FAIL),  # schema http
         ([("https://x.test/it.pdf", "it")], V.FAIL),  # manca l'inglese
         ([("https://x.test/a.pdf", "en"), ("https://x.test/b.pdf", "en")], V.FAIL),  # lingua doppia
-        ([("https://x.test/en.pdf", "EN")], V.FAIL),  # maiuscolo
+        ([("https://x.test/en.pdf", "EN")], V.WARN),  # maiuscolo: forma non convenzionale
         ([("https://x.test/en.pdf", "eng")], V.FAIL),  # 3 lettere
     ],
 )
@@ -667,7 +675,8 @@ def test_e10_limite_di_valore() -> None:
     assert verdicts(make_cert(qc=[*base, limit(_printable("EUR"))]))["E-10"] is V.PASS
     assert verdicts(make_cert(qc=[*base, limit(_int(978))]))["E-10"] is V.WARN
     assert verdicts(make_cert(qc=[*base, limit(_int(0))]))["E-10"] is V.FAIL
-    assert verdicts(make_cert(qc=[*base, limit(_printable("eur"))]))["E-10"] is V.FAIL
+    assert verdicts(make_cert(qc=[*base, limit(_printable("eur"))]))["E-10"] is V.WARN
+    assert verdicts(make_cert(qc=[*base, limit(_printable("eu"))]))["E-10"] is V.FAIL
     assert verdicts(make_cert(qc=[*base, stmt(ESI4 + "2", _seq(_int(1)))]))["E-10"] is V.FAIL
 
 
@@ -696,7 +705,11 @@ def test_e13_legislazione_del_qscd() -> None:
     assert verdicts(with_codes("IT"))["E-13"] is V.FAIL
     assert verdicts(with_codes("EU"))["E-13"] is V.FAIL
     assert verdicts(with_codes("NO"))["E-13"] is V.FAIL  # SEE
-    assert verdicts(with_codes("it"))["E-13"] is V.FAIL  # formato
+    assert verdicts(with_codes("it"))["E-13"] is V.FAIL  # minuscolo ma è un paese UE
+    assert (
+        verdicts(with_codes("us"))["E-13"] is V.WARN
+    )  # minuscolo, fuori UE: forma non convenzionale
+    assert verdicts(with_codes("U1"))["E-13"] is V.FAIL  # non sono due lettere
     custom = verdicts(with_codes("CH"), eu_eea_codes=frozenset({"CH"}))
     assert custom["E-13"] is V.FAIL  # l'elenco è configurabile
 

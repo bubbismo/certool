@@ -233,8 +233,10 @@ def c03(ctx: CertContext) -> Outcome:
             basis=Basis.DERIVED,
         )
     if ctx.key_usage.key_encipherment and ctx.key_usage.key_agreement:
-        return _fail(
-            f"keyUsage ha sia keyEncipherment sia keyAgreement ({bits}): la Table 1 prevede una sola delle due colonne.",
+        return _warn(
+            f"keyUsage ha sia keyEncipherment sia keyAgreement ({bits}): la Table 1 riporta "
+            "«(keyEncipherment o keyAgreement)» e io la leggo come una sola colonna; è "
+            "un'interpretazione, da riscontrare sulla norma.",
             f"keyUsage: {bits}",
             basis=Basis.DERIVED,
         )
@@ -379,8 +381,10 @@ def c11(ctx: CertContext) -> Outcome:
                 found.append(oid)
     if found:
         return Outcome(
-            Verdict.FAIL,
-            f"subjectDirectoryAttributes contiene attributi di identificazione: {_names(found)}.",
+            Verdict.WARN,
+            f"subjectDirectoryAttributes contiene attributi che sembrano di identificazione: "
+            f"{_names(found)}. L'elenco degli attributi di identificazione è una scelta dello "
+            "strumento (il requisito non lo riporta): da confrontare con EN 319 412-2 §4.2.4.",
             tuple(oid_text(o) for o in found),
             basis=Basis.DERIVED,
         )
@@ -559,14 +563,24 @@ def e08(ctx: CertContext) -> Outcome:
     repeated = sorted({lang for lang in languages if languages.count(lang) > 1})
     if repeated:
         problems.append(f"più PDS per la stessa lingua: {', '.join(repeated)}")
+    style = []
     for url, lang in locations:
-        if not re.fullmatch(r"[a-z]{2}", lang):
-            problems.append(f"lingua «{lang}» non è un codice ISO 639 a 2 lettere minuscole")
+        if not re.fullmatch(r"[A-Za-z]{2}", lang):
+            problems.append(f"lingua «{lang}» non è un codice a 2 lettere (ISO 639 Set 1)")
+        elif lang != lang.lower():
+            style.append(
+                f"lingua «{lang}» in maiuscolo: i codici ISO 639-1 si scrivono in minuscolo, "
+                "ma il requisito dice solo «2 caratteri»"
+            )
         if urlsplit(url).scheme.lower() != "https":
             problems.append(f"l'URL {url} non usa lo schema https")
     evidence = tuple(f"{lang}: {url}" for url, lang in locations)
     if problems:
-        return _fail("; ".join(problems) + ".", *evidence)
+        return _fail("; ".join(problems + style) + ".", *evidence)
+    if style:
+        return _warn(
+            "; ".join(style) + " (forma non convenzionale, non una violazione).", *evidence
+        )
     return _pass(f"{len(locations)} PDS, uno almeno in inglese, tutti https.", *evidence)
 
 
@@ -605,9 +619,15 @@ def e10(ctx: CertContext) -> Outcome:
         return _warn(
             f"Valuta in forma numerica ({currency}), valore {value}: è preferita la forma alfabetica ISO 4217."
         )
-    if not _CURRENCY.fullmatch(currency):
-        return _fail(f"Valuta «{currency}» non è un codice ISO 4217 a 3 lettere maiuscole.")
-    return _pass(f"Valuta {currency}, valore {value}.")
+    if _CURRENCY.fullmatch(currency):
+        return _pass(f"Valuta {currency}, valore {value}.")
+    if re.fullmatch(r"[A-Za-z]{3}", currency):
+        return _warn(
+            f"Valuta «{currency}» scritta in minuscolo o misto: i codici ISO 4217 sono in "
+            "maiuscolo, ma il requisito dice solo «3 lettere» (forma non convenzionale, "
+            "non una violazione)."
+        )
+    return _fail(f"Valuta «{currency}» non è un codice a 3 lettere (ISO 4217).")
 
 
 @check("E-11")
@@ -658,8 +678,9 @@ def e13(ctx: CertContext) -> Outcome:
         countries = c.read_string_sequence(statements[0].info)
     except ValueError as exc:
         return _fail(f"QcQSCDlegislation non decodificabile: {exc}.")
-    bad_format = [x for x in countries if not re.fullmatch(r"[A-Z]{2}", x)]
-    inside = [x for x in countries if x in ctx.config.eu_eea_codes]
+    bad_format = [x for x in countries if not re.fullmatch(r"[A-Za-z]{2}", x)]
+    lowercase = [x for x in countries if re.fullmatch(r"[a-z]{2}", x)]
+    inside = [x for x in countries if x.upper() in ctx.config.eu_eea_codes]
     problems = []
     if bad_format:
         problems.append(f"non sono codici ISO 3166-1 alpha-2: {', '.join(bad_format)}")
@@ -667,6 +688,12 @@ def e13(ctx: CertContext) -> Outcome:
         problems.append(f"paesi dell'UE/SEE (o «EU»), non ammessi: {', '.join(inside)}")
     if problems:
         return _fail("; ".join(problems) + ".", *countries)
+    if lowercase:
+        return _warn(
+            f"Codici paese in minuscolo ({', '.join(lowercase)}): ISO 3166-1 usa le maiuscole, "
+            "ma il requisito non lo dice (forma non convenzionale, non una violazione).",
+            *countries,
+        )
     return _pass(f"Paesi della legislazione del QSCD: {', '.join(countries)} (fuori da UE e SEE).")
 
 
