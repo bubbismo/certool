@@ -76,6 +76,7 @@ from certool.ui.path_flow import run_path_validation
 from certool.ui.revocation_flow import run_revocation_check
 from certool.ui.theme import apply_theme
 from certool.ui.trust_dialog import TrustDialog
+from certool.ui.trustlist_dialog import TrustListDialog, run_issuer_lookup
 
 _EXTRACT_HINTS = {
     ExtractItem.CERTIFICATE: "Salva il certificato selezionato nell'elenco",
@@ -192,6 +193,13 @@ class MainWindow(QMainWindow):
             "Controlla firme, validità, vincoli e nomi fino a un'ancora di fiducia scelta da te"
         )
         tools_menu.addAction("Ancore di fiducia...", self._trust_anchors)
+        self._issuer_action = tools_menu.addAction(
+            "Verifica l'emittente nelle liste di fiducia UE...", self._lookup_issuer
+        )
+        self._issuer_action.setToolTip(
+            "Cerca nelle liste di fiducia importate se l'emittente è un prestatore qualificato"
+        )
+        tools_menu.addAction("Liste di fiducia UE...", self._trust_lists)
         self._set_revocation_enabled(False)
         self._verify_signature_action = tools_menu.addAction(
             "Verifica la firma con il certificato della CA...", self._verify_signature
@@ -731,6 +739,7 @@ class MainWindow(QMainWindow):
         self._revocation_action.setEnabled(enabled)
         self._ocsp_action.setEnabled(enabled)
         self._path_action.setEnabled(enabled)
+        self._issuer_action.setEnabled(enabled)
 
     def _validate_path(self) -> None:
         if self._result is None:
@@ -740,6 +749,15 @@ class MainWindow(QMainWindow):
 
     def _trust_anchors(self) -> None:
         TrustDialog(self).exec()
+
+    def _trust_lists(self) -> None:
+        TrustListDialog(self).exec()
+
+    def _lookup_issuer(self) -> None:
+        if self._result is None:
+            return
+        row = max(self._chain.currentRow(), 0)
+        run_issuer_lookup(self, self._result, row, self._display_name(row))
 
     def _check_revocation(self, method: RevocationMethod) -> None:
         if self._result is None or self._source is None:

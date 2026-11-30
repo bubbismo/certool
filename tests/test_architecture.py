@@ -107,4 +107,5 @@ def test_solo_i_servizi_importano_il_modulo_di_rete() -> None:
         for path in (SRC / "services").rglob("*.py")
         if "certool.infrastructure.network" in _file_imports(path)
     ]
-    assert importers == ["revocation.py"]  # oggi solo la verifica di revoca
+    # le uniche due funzioni che usano la rete: la verifica di revoca e lo scarico delle liste UE
+    assert sorted(importers) == ["revocation.py", "trustlist_download.py"]
