@@ -1,7 +1,7 @@
 from dataclasses import replace
 from pathlib import Path
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import QSignalBlocker, Qt
 from PySide6.QtGui import QAction, QBrush, QColor, QDragEnterEvent, QDropEvent, QKeySequence
 from PySide6.QtWidgets import (
     QApplication,
@@ -76,6 +76,7 @@ class MainWindow(QMainWindow):
         self.setAcceptDrops(True)
         self._result: InspectionResult | None = None
         self._source: tuple[Path, str | None] | None = None  # file aperto e sua password
+        self._single_view = False  # True con una CSR o una CRL aperta (un solo elemento)
         self._crl: CrlInspection | None = None  # CRL aperta (da file o scaricata)
         self._crl_signature: tuple[str, str | None] = (_CRL_NOT_VERIFIED, None)
 
@@ -308,7 +309,7 @@ class MainWindow(QMainWindow):
         self._chain.clear()
         self._list_title.setText("<b>Lista di revoca nel file</b>")
         cn = next((a.value for a in info.issuer_attributes if a.label == "commonName"), None)
-        self._chain.addItem(f"CRL: {cn or info.issuer}")
+        self._set_single_item(f"CRL: {cn or info.issuer}")
         kind = "differenziale (delta)" if info.is_delta else "completa"
         lines = [
             f"Formato: {inspection.source_format}",
@@ -369,7 +370,7 @@ class MainWindow(QMainWindow):
         self._chain.clear()
         self._list_title.setText("<b>Richiesta nel file</b>")
         cn = next((a.value for a in info.subject_attributes if a.label == "commonName"), None)
-        self._chain.addItem(f"CSR: {cn or info.subject}")
+        self._set_single_item(f"CSR: {cn or info.subject}")
         valid = "valida ✔" if info.signature_valid else "NON valida ✘"
         lines = [
             f"Formato: {inspection.source_format}",
@@ -386,6 +387,7 @@ class MainWindow(QMainWindow):
     def _show_result(self, result: InspectionResult) -> None:
         self._crl = None
         self._verify_crl_action.setEnabled(False)
+        self._single_view = False
         self._result = result
         self.setWindowTitle(f"CerTool - {result.file_name}")
         self._chain.clear()
@@ -517,7 +519,21 @@ class MainWindow(QMainWindow):
             return "Emittente non presente nel file ⚠"
         return "Firma NON valida ✘"
 
+    def _set_single_item(self, text: str) -> None:
+        """Elenco con un solo elemento (CSR o CRL), già selezionato.
+
+        Il dettaglio è già mostrato: la selezione non deve ricaricarlo, altrimenti il
+        primo clic o il focus sulla lista lo svuoterebbe (non c'è un certificato da mostrare).
+        """
+        self._single_view = True
+        blocker = QSignalBlocker(self._chain)
+        self._chain.addItem(text)
+        self._chain.setCurrentRow(0)
+        blocker.unblock()
+
     def _show_selected(self, row: int) -> None:
+        if self._single_view:
+            return
         if self._result is None or not 0 <= row < len(self._result.certificates):
             self._detail.clear()
             return

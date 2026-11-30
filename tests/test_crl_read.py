@@ -511,3 +511,35 @@ def test_il_dialogo_dell_esito_offre_analisi_e_salvataggio(qapp: QApplication) -
     assert "Salva la CRL..." not in {b.text() for b in plain.findChildren(QPushButton)}
     assert revocation_flow._crl_name("http://x.test/path/ca.crl?x=1") == "ca.crl"
     assert revocation_flow._crl_name("http://x.test/") == "CRL scaricata"
+
+
+def test_selezionare_l_elemento_della_lista_non_svuota_i_dettagli(
+    qapp: QApplication,
+    crl: x509.CertificateRevocationList,
+    rsa_key: rsa.RSAPrivateKey,
+    tmp_path: Path,
+) -> None:
+    """Regressione: il primo clic o il focus sull'elenco azzerava il pannello di una CRL o CSR."""
+    window = MainWindow()
+    window.show()
+    window.show_downloaded_crl(crl.public_bytes(DER), "x.crl")
+    assert window._chain.currentRow() == 0  # l'elemento è già selezionato
+    window._chain.setFocus()
+    window._chain.setCurrentRow(-1)
+    window._chain.setCurrentRow(0)  # come un clic dell'utente
+    qapp.processEvents()
+    assert window._detail.revoked.table.rowCount() == 3
+    assert window._detail.tree.top_level_labels()
+    # lo stesso per una CSR
+    csr = (
+        x509.CertificateSigningRequestBuilder()
+        .subject_name(x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "x")]))
+        .sign(rsa_key, hashes.SHA256())
+    )
+    path = tmp_path / "r.csr"
+    path.write_bytes(csr.public_bytes(PEM))
+    window.open_path(path)
+    assert window._chain.currentRow() == 0
+    window._chain.setCurrentRow(-1)
+    window._chain.setCurrentRow(0)
+    assert window._detail.tree.top_level_labels()
