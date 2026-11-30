@@ -201,7 +201,7 @@ def _fake_check(spy: _Spy, outcome: CrlOutcome | Exception) -> Any:
 def test_senza_conferma_non_parte_nessuna_richiesta(
     qapp: QApplication, p12_file: Path, spy: _Spy, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr(revocation_flow, "_confirm", lambda parent, plan: False)
+    monkeypatch.setattr(revocation_flow, "_confirm", lambda parent, plan, method=None: False)
     monkeypatch.setattr(revocation_flow, "check_crl", _fake_check(spy, _outcome()))
     revocation_flow.run_revocation_check(MainWindow(), p12_file, "pw", 0)
     assert spy.requests == 0
@@ -213,7 +213,7 @@ def test_con_conferma_la_richiesta_parte_e_si_mostra_l_esito(
 ) -> None:
     confirmed_plans: list[Any] = []
 
-    def confirm(parent: Any, plan: Any) -> bool:
+    def confirm(parent: Any, plan: Any, method: Any = None) -> bool:
         confirmed_plans.append(plan)
         return True
 
@@ -230,7 +230,7 @@ def test_errore_di_rete_viene_spiegato(
     qapp: QApplication, p12_file: Path, spy: _Spy, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     error = RevocationError("Impossibile ottenere una CRL utilizzabile.")
-    monkeypatch.setattr(revocation_flow, "_confirm", lambda parent, plan: True)
+    monkeypatch.setattr(revocation_flow, "_confirm", lambda parent, plan, method=None: True)
     monkeypatch.setattr(revocation_flow, "check_crl", _fake_check(spy, error))
     revocation_flow.run_revocation_check(MainWindow(), p12_file, "pw", 0)
     assert spy.messages == [("Verifica non riuscita", "Impossibile ottenere una CRL utilizzabile.")]
@@ -240,7 +240,7 @@ def test_errore_di_rete_viene_spiegato(
 def test_errore_imprevisto_non_viene_inghiottito(
     qapp: QApplication, p12_file: Path, spy: _Spy, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr(revocation_flow, "_confirm", lambda parent, plan: True)
+    monkeypatch.setattr(revocation_flow, "_confirm", lambda parent, plan, method=None: True)
     monkeypatch.setattr(revocation_flow, "check_crl", _fake_check(spy, RuntimeError("bug")))
     with pytest.raises(RuntimeError, match="bug"):
         revocation_flow.run_revocation_check(MainWindow(), p12_file, "pw", 0)
@@ -265,7 +265,7 @@ def test_senza_url_non_si_chiede_la_ca_e_non_si_chiede_conferma(
     path.write_bytes(bare.public_bytes(serialization.Encoding.PEM))
     asked_ca: list[bool] = []
     monkeypatch.setattr(revocation_flow, "_ask_issuer_file", lambda *a: asked_ca.append(True))
-    monkeypatch.setattr(revocation_flow, "_confirm", lambda parent, plan: True)
+    monkeypatch.setattr(revocation_flow, "_confirm", lambda parent, plan, method=None: True)
     revocation_flow.run_revocation_check(MainWindow(), path, None, 0)
     assert asked_ca == []  # inutile chiedere la CA: non c'è nessun indirizzo da contattare
     assert spy.messages[0][0] == "Verifica non possibile"
@@ -290,7 +290,7 @@ def test_emittente_mancante_chiede_il_file_della_ca_e_prosegue(
 
     confirmed: list[Any] = []
 
-    def confirm(parent: Any, plan: Any) -> bool:
+    def confirm(parent: Any, plan: Any, method: Any = None) -> bool:
         confirmed.append(plan)
         return True
 
@@ -310,7 +310,7 @@ def test_annullando_la_scelta_della_ca_non_parte_nulla(
     path, _, _ = _leaf_without_issuer(tmp_path)
     confirmed: list[bool] = []
 
-    def confirm(parent: Any, plan: Any) -> bool:
+    def confirm(parent: Any, plan: Any, method: Any = None) -> bool:
         confirmed.append(True)
         return True
 
@@ -344,7 +344,7 @@ def test_file_sbagliato_poi_quello_giusto(
         return next(answers)
 
     monkeypatch.setattr(revocation_flow, "_ask_issuer_file", ask)
-    monkeypatch.setattr(revocation_flow, "_confirm", lambda parent, plan: True)
+    monkeypatch.setattr(revocation_flow, "_confirm", lambda parent, plan, method=None: True)
     monkeypatch.setattr(revocation_flow, "check_crl", _fake_check(spy, _outcome()))
     revocation_flow.run_revocation_check(MainWindow(), path, None, 0)
     assert reasons[0] is None
@@ -368,7 +368,7 @@ def test_file_che_non_e_un_certificato_poi_quello_giusto(
         return next(answers)
 
     monkeypatch.setattr(revocation_flow, "_ask_issuer_file", ask)
-    monkeypatch.setattr(revocation_flow, "_confirm", lambda parent, plan: True)
+    monkeypatch.setattr(revocation_flow, "_confirm", lambda parent, plan, method=None: True)
     monkeypatch.setattr(revocation_flow, "check_crl", _fake_check(spy, _outcome()))
     revocation_flow.run_revocation_check(MainWindow(), path, None, 0)
     assert "non si può usare" in str(reasons[1])
@@ -383,7 +383,7 @@ def test_la_scelta_della_ca_non_apre_connessioni_ne_conferma_da_sola(
     ca_file = tmp_path / "ca.cer"
     ca_file.write_bytes(ca.public_bytes(serialization.Encoding.DER))
     monkeypatch.setattr(revocation_flow, "_ask_issuer_file", lambda *a: ca_file)
-    monkeypatch.setattr(revocation_flow, "_confirm", lambda parent, plan: False)
+    monkeypatch.setattr(revocation_flow, "_confirm", lambda parent, plan, method=None: False)
     monkeypatch.setattr(revocation_flow, "check_crl", _fake_check(spy, _outcome()))
     revocation_flow.run_revocation_check(MainWindow(), path, None, 0)
     assert spy.requests == 0

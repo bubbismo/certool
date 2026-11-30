@@ -16,6 +16,7 @@ from certool.core.models import (
     NameAttribute,
     flatten_nodes,
 )
+from certool.core.ocsp import ResponderRole
 from certool.core.pkcs12 import Pkcs12Profile
 from certool.core.pkcs12_info import Pkcs12Protection
 from certool.core.revocation import Freshness, RevocationStatus
@@ -38,5 +39,6 @@ __all__ = [
     "OutputFormat",
     "Pkcs12Profile",
     "Pkcs12Protection",
+    "ResponderRole",
     "RevocationStatus",
 ]

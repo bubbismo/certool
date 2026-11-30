@@ -1,15 +1,20 @@
-"""Caso d'uso: verifica dello stato di revoca di un certificato (CRL).
+"""Caso d'uso: verifica dello stato di revoca di un certificato (CRL e OCSP).
 
 È l'unico caso d'uso che usa la rete, e solo su richiesta esplicita: l'interfaccia prima
 costruisce un *piano* con gli URL del certificato, li mostra all'utente e solo dopo la sua
-conferma chiama `check_crl`. Vengono contattati solo gli URL del piano che sono davvero
-scritti nel certificato; non viene inviato nulla del certificato, né chiavi o password.
+conferma chiama `check_crl` o `check_ocsp`. Vengono contattati solo gli URL del piano che
+sono davvero scritti nel certificato (punti di distribuzione per la CRL, AIA per l'OCSP).
+
+Cosa viaggia: per la CRL solo l'URL richiesto; per l'OCSP l'identificativo del certificato
+(hash del nome e della chiave dell'emittente, più il numero di serie). Mai chiavi, password
+o altri dati del certificato.
 """
 
 import logging
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from datetime import datetime
+from enum import Enum
 from pathlib import Path
 
 from cryptography import x509
@@ -17,6 +22,7 @@ from cryptography import x509
 from certool.core.certificate import load_certificates
 from certool.core.errors import CerToolError
 from certool.core.models import LinkStatus
+from certool.core.ocsp import OcspCheck, build_ocsp_request, evaluate_ocsp
 from certool.core.pkcs12 import load_pkcs12, looks_like_pkcs12
 from certool.core.revocation import (
     CrlCheck,
@@ -31,8 +37,15 @@ from certool.infrastructure.files import read_file
 log = logging.getLogger("certool.services.revocation")
 
 CRL_ACCEPT = "application/pkix-crl, application/x-pkcs7-crl, */*;q=0.1"
+OCSP_REQUEST_TYPE = "application/ocsp-request"
+OCSP_RESPONSE_TYPE = "application/ocsp-response"
 
 Fetcher = Callable[..., network.Response]
+
+
+class RevocationMethod(Enum):
+    CRL = "CRL"
+    OCSP = "OCSP"
 
 
 class RevocationError(CerToolError):
@@ -42,16 +55,28 @@ class RevocationError(CerToolError):
 @dataclass(frozen=True)
 class UrlAttempt:
     url: str
-    error: str  # perché questo URL non ha dato una CRL utilizzabile
+    error: str  # perché questo URL non ha dato una risposta utilizzabile
 
 
-class CrlUnavailableError(RevocationError):
-    """Nessuno degli URL ha fornito una CRL utilizzabile."""
+class _SourceUnavailableError(RevocationError):
+    what = ""
 
     def __init__(self, attempts: tuple[UrlAttempt, ...]) -> None:
         detail = "\n".join(f"• {a.url}\n  {a.error}" for a in attempts)
-        super().__init__(f"Impossibile ottenere una CRL utilizzabile.\n{detail}")
+        super().__init__(f"Impossibile ottenere {self.what} utilizzabile.\n{detail}")
         self.attempts = attempts
+
+
+class CrlUnavailableError(_SourceUnavailableError):
+    """Nessuno degli URL ha fornito una CRL utilizzabile."""
+
+    what = "una CRL"
+
+
+class OcspUnavailableError(_SourceUnavailableError):
+    """Nessuno degli URL ha fornito una risposta OCSP utilizzabile."""
+
+    what = "una risposta OCSP"
 
 
 @dataclass(frozen=True)
@@ -62,15 +87,47 @@ class RevocationPlan:
     crl_urls: tuple[str, ...]
     ocsp_urls: tuple[str, ...]
     unsupported_urls: tuple[str, ...]  # nel certificato, ma non contattabili (es. ldap://)
-    problem: str | None  # motivo per cui la verifica non si può fare, se c'è
+    problem: str | None  # motivo per cui nessuna verifica è possibile, se c'è
     # True se l'unico ostacolo è l'assenza del certificato dell'emittente: si può rimediare
     # chiedendo all'utente il file della CA
     issuer_missing: bool = False
     issuer_name: str = ""  # nome dell'emittente atteso, da mostrare per scegliere il file giusto
 
+    def urls_for(self, method: RevocationMethod) -> tuple[str, ...]:
+        return self.crl_urls if method is RevocationMethod.CRL else self.ocsp_urls
+
+    def can_check(self, method: RevocationMethod) -> bool:
+        return self.problem is None and bool(self.urls_for(method))
+
     @property
     def can_check_crl(self) -> bool:
-        return self.problem is None and bool(self.crl_urls)
+        return self.can_check(RevocationMethod.CRL)
+
+    @property
+    def can_check_ocsp(self) -> bool:
+        return self.can_check(RevocationMethod.OCSP)
+
+    def no_urls_reason(self, method: RevocationMethod) -> str | None:
+        """Se il certificato non ha indirizzi per `method`, il motivo (e un suggerimento)."""
+        if self.urls_for(method):
+            return None
+        if method is RevocationMethod.CRL:
+            reason = (
+                "Il certificato non indica nessun punto di distribuzione della CRL (http/https)."
+            )
+            if self.ocsp_urls:
+                reason += " Puoi provare la verifica OCSP."
+        else:
+            reason = "Il certificato non indica nessun server OCSP (http/https)."
+            if self.crl_urls:
+                reason += " Puoi provare la verifica con la CRL."
+        return reason
+
+    def unavailable_reason(self, method: RevocationMethod) -> str | None:
+        """Perché `method` non è utilizzabile (testo per l'utente), o None se lo è."""
+        if self.problem is not None:
+            return self.problem
+        return self.no_urls_reason(method)
 
 
 @dataclass(frozen=True)
@@ -78,6 +135,13 @@ class CrlOutcome:
     url: str  # la CRL effettivamente usata
     check: CrlCheck
     failed_attempts: tuple[UrlAttempt, ...]  # URL provati prima che andasse a buon fine
+
+
+@dataclass(frozen=True)
+class OcspOutcome:
+    url: str  # il server OCSP che ha risposto
+    check: OcspCheck
+    failed_attempts: tuple[UrlAttempt, ...]
 
 
 def _load_certificates(source: Path, password: str | None) -> list[x509.Certificate]:
@@ -105,7 +169,6 @@ def _load_with_extra_issuers(
     """(tutti i certificati, quanti sono quelli del file principale).
 
     Dopo quelli del file principale vengono i certificati dei file di CA scelti dall'utente.
-
     I file aggiuntivi servono SOLO a trovare l'emittente: restano in coda, così gli indici
     dei certificati del file principale non cambiano. Si leggono dal disco, mai dalla rete.
     """
@@ -155,8 +218,11 @@ def plan_revocation_check(
     urls = revocation_urls(cert)
     lookup = _find_issuer(certs, cert_index, bool(extra_issuer_files))
     problem, issuer_missing = lookup.problem, lookup.missing
-    no_urls = "Il certificato non indica nessun punto di distribuzione della CRL (http/https)."
-    if not urls.crl and (problem is None or issuer_missing):
+    no_urls = (
+        "Il certificato non indica nessun punto di distribuzione della CRL né server OCSP "
+        "(http/https)."
+    )
+    if not urls.crl and not urls.ocsp and (problem is None or issuer_missing):
         # inutile chiedere il file della CA se poi non c'è nessun indirizzo da contattare
         problem, issuer_missing = no_urls, False
     return RevocationPlan(
@@ -168,6 +234,39 @@ def plan_revocation_check(
         issuer_missing=issuer_missing,
         issuer_name=cert.issuer.rfc4514_string(),
     )
+
+
+@dataclass(frozen=True)
+class _Prepared:
+    cert: x509.Certificate
+    issuer: x509.Certificate
+    urls: list[str]  # gli URL del piano che compaiono davvero nel certificato
+
+
+def _prepare(
+    plan: RevocationPlan,
+    method: RevocationMethod,
+    source: Path,
+    password: str | None,
+    cert_index: int,
+    extra_issuer_files: Sequence[Path],
+) -> _Prepared:
+    """Controlli comuni prima di toccare la rete. Non usa la rete."""
+    if not plan.can_check(method):
+        raise RevocationError(plan.unavailable_reason(method) or "Nessun URL da contattare.")
+    certs, main_count = _load_with_extra_issuers(source, password, extra_issuer_files)
+    if not 0 <= cert_index < main_count:
+        raise RevocationError("Il certificato richiesto non è presente nel file.")
+    cert = certs[cert_index]
+    lookup = _find_issuer(certs, cert_index, bool(extra_issuer_files))
+    if lookup.issuer is None:
+        raise RevocationError(lookup.problem or "Emittente non trovato.")
+    found = revocation_urls(cert)
+    allowed = set(found.crl if method is RevocationMethod.CRL else found.ocsp)
+    urls = [u for u in plan.urls_for(method) if u in allowed]
+    if not urls:
+        raise RevocationError("Gli URL del piano non corrispondono a quelli del certificato.")
+    return _Prepared(cert, lookup.issuer, urls)
 
 
 def check_crl(
@@ -186,27 +285,15 @@ def check_crl(
     piano che compaiono davvero nel certificato. `extra_issuer_files` sono gli stessi file
     di CA usati per costruire il piano.
     """
-    if not plan.can_check_crl:
-        raise RevocationError(plan.problem or "Nessun URL della CRL da contattare.")
-    certs, main_count = _load_with_extra_issuers(source, password, extra_issuer_files)
-    if not 0 <= cert_index < main_count:
-        raise RevocationError("Il certificato richiesto non è presente nel file.")
-    cert = certs[cert_index]
-    lookup = _find_issuer(certs, cert_index, bool(extra_issuer_files))
-    issuer = lookup.issuer
-    if issuer is None:
-        raise RevocationError(lookup.problem or "Emittente non trovato.")
-    allowed = set(revocation_urls(cert).crl)
-    urls = [u for u in plan.crl_urls if u in allowed]
-    if not urls:
-        raise RevocationError("Gli URL del piano non corrispondono a quelli del certificato.")
-
+    prepared = _prepare(
+        plan, RevocationMethod.CRL, source, password, cert_index, extra_issuer_files
+    )
     attempts: list[UrlAttempt] = []
     fallback: CrlOutcome | None = None
-    for url in urls:
+    for url in prepared.urls:
         try:
             response = fetch(url, accept=CRL_ACCEPT)
-            check = evaluate_crl(load_crl(response.body), cert, issuer, now)
+            check = evaluate_crl(load_crl(response.body), prepared.cert, prepared.issuer, now)
         except CerToolError as exc:
             attempts.append(UrlAttempt(url, str(exc)))
             continue
@@ -221,3 +308,51 @@ def check_crl(
         return fallback
     log.info("Verifica CRL non riuscita: nessun URL utilizzabile")
     raise CrlUnavailableError(tuple(attempts))
+
+
+def check_ocsp(
+    plan: RevocationPlan,
+    source: Path,
+    password: str | None,
+    cert_index: int,
+    *,
+    extra_issuer_files: Sequence[Path] = (),
+    fetch: Fetcher = network.fetch,
+    now: datetime | None = None,
+) -> OcspOutcome:
+    """Interroga il server OCSP e valuta lo stato del certificato. USA LA RETE.
+
+    Da chiamare solo dopo la conferma dell'utente sul `plan`. Contatta solo i server OCSP
+    del piano che compaiono davvero nel certificato (estensione AIA). Alla richiesta si
+    affida soltanto l'identificativo del certificato (vedi `build_ocsp_request`).
+    """
+    prepared = _prepare(
+        plan, RevocationMethod.OCSP, source, password, cert_index, extra_issuer_files
+    )
+    request = build_ocsp_request(prepared.cert, prepared.issuer)
+    attempts: list[UrlAttempt] = []
+    fallback: OcspOutcome | None = None
+    for url in prepared.urls:
+        try:
+            response = fetch(
+                url,
+                method="POST",
+                body=request,
+                content_type=OCSP_REQUEST_TYPE,
+                accept=OCSP_RESPONSE_TYPE,
+            )
+            check = evaluate_ocsp(response.body, prepared.cert, prepared.issuer, now)
+        except CerToolError as exc:
+            attempts.append(UrlAttempt(url, str(exc)))
+            continue
+        outcome = OcspOutcome(url, check, tuple(attempts))
+        if check.signature_valid:
+            log.info("Verifica OCSP completata: %s", check.status.value)
+            return outcome
+        fallback = fallback or outcome  # risposta leggibile ma non verificabile: si prova il resto
+        attempts.append(UrlAttempt(url, "La firma della risposta OCSP non è valida."))
+    if fallback is not None:
+        log.info("Verifica OCSP completata senza firma valida: %s", fallback.check.status.value)
+        return fallback
+    log.info("Verifica OCSP non riuscita: nessun server utilizzabile")
+    raise OcspUnavailableError(tuple(attempts))

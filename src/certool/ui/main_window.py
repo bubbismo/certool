@@ -23,6 +23,7 @@ from certool.services.errors import CerToolError, Pkcs12PasswordError, Pkcs12Pas
 from certool.services.extraction import ExtractItem, unavailable_reason
 from certool.services.inspection import InspectionResult, inspect_file
 from certool.services.models import LinkStatus
+from certool.services.revocation import RevocationMethod
 from certool.services.settings import (
     MAX_WARNING_DAYS,
     MIN_WARNING_DAYS,
@@ -116,13 +117,23 @@ class MainWindow(QMainWindow):
             "P12: cambia password o ricifra...", self._rewrite
         )
         self._rewrite_action.setEnabled(False)
+        tools_menu.setToolTipsVisible(True)
         self._revocation_action = tools_menu.addAction(
-            "Verifica stato di revoca (CRL)...", self._check_revocation
+            "Verifica stato di revoca (CRL)...",
+            lambda: self._check_revocation(RevocationMethod.CRL),
         )
-        self._revocation_action.setEnabled(False)
         self._revocation_action.setToolTip(
             "Contatta la rete, solo dopo la tua conferma, per scaricare la CRL del certificato"
         )
+        self._ocsp_action = tools_menu.addAction(
+            "Verifica stato di revoca (OCSP)...",
+            lambda: self._check_revocation(RevocationMethod.OCSP),
+        )
+        self._ocsp_action.setToolTip(
+            "Contatta la rete, solo dopo la tua conferma, per interrogare il server OCSP: "
+            "il server saprà quale certificato stai controllando"
+        )
+        self._set_revocation_enabled(False)
         tools_menu.addAction("Genera chiave privata e CSR...", self._generate_csr)
         tools_menu.addAction("Crea P12 da chiave e certificato...", self._create_p12)
         file_menu.addSeparator()
@@ -248,7 +259,7 @@ class MainWindow(QMainWindow):
         self._summary.setText("\n".join(lines))
         self._refresh_extract_actions(None, csr=True)
         self._rewrite_action.setEnabled(False)
-        self._revocation_action.setEnabled(False)
+        self._set_revocation_enabled(False)
         self._stack.setCurrentIndex(1)
         self._detail.show_csr(info, inspection.details, inspection.asn1)
 
@@ -286,7 +297,7 @@ class MainWindow(QMainWindow):
         self._summary.setText("\n".join(parts))
         self._refresh_extract_actions(result)
         self._rewrite_action.setEnabled(result.source_format == "P12")
-        self._revocation_action.setEnabled(True)
+        self._set_revocation_enabled(True)
         self._stack.setCurrentIndex(1)
         self._chain.setCurrentRow(0)
 
@@ -301,11 +312,15 @@ class MainWindow(QMainWindow):
             action.setEnabled(reason is None)
             action.setToolTip(reason or _EXTRACT_HINTS[item])
 
-    def _check_revocation(self) -> None:
+    def _set_revocation_enabled(self, enabled: bool) -> None:
+        self._revocation_action.setEnabled(enabled)
+        self._ocsp_action.setEnabled(enabled)
+
+    def _check_revocation(self, method: RevocationMethod) -> None:
         if self._result is None or self._source is None:
             return
         path, password = self._source
-        run_revocation_check(self, path, password, max(self._chain.currentRow(), 0))
+        run_revocation_check(self, path, password, max(self._chain.currentRow(), 0), method)
 
     def _convert(self) -> None:
         run_convert(self)

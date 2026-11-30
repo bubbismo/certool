@@ -25,7 +25,7 @@ Decisioni: Python 3.12, venv + pip, PySide6-Essentials, PyInstaller `--onefile`.
 | 13c | Miglioria richiesta: menu «Estrai dal file aperto» con voci spiegate | fatta |
 | 14a | Revoca: modulo di rete, verifica via CRL, conferma dell'utente, test di architettura sulla rete | fatta |
 | 14a-bis | Miglioria richiesta: se manca l'emittente, chiedere il file della CA con il browser dei file | fatta |
-| 14b | Revoca: verifica via OCSP (richiesta, risposta, firma, validità) | |
+| 14b | Revoca: verifica via OCSP (richiesta, risposta, firma, validità) | fatta |
 
 ## Fetta 14: stato di revoca (OCSP e CRL)
 
