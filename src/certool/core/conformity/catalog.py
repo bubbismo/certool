@@ -15,7 +15,7 @@ from certool.core.conformity.model import (
     Rule,
 )
 
-CATALOG_VERSION = "0.6"  # versione del documento docs/controlli-etsi.md da cui derivano i dati
+CATALOG_VERSION = "0.7"  # versione del documento docs/controlli-etsi.md da cui derivano i dati
 
 _T = Basis.TEXT
 _D = Basis.DERIVED
@@ -46,8 +46,11 @@ CATALOG: tuple[Rule, ...] = (
         Modal.SHALL, _T, (_r("412-5", "QCS-5-01, Table 2"),), _EE,
     ),
     # --- C. Estensioni standard ---
-    Rule("C-01", _C, "Nessuna estensione critica oltre a keyUsage", Modal.SHALL_NOT, _T,
-         (_r("412-2", "GEN-4.1-2"),), _EE),
+    Rule("C-01", _C, "Nessuna estensione marcata critical se la criticità non è «explicitly allowed or required» da EN 319 412-2 o da RFC 5280",
+         Modal.SHALL_NOT, _T,
+         (_r("412-2", "GEN-4.1-2, GEN-4.3.5-1, GEN-4.3.6-1, GEN-4.3.10-1, GEN-4.3.11-5"),
+          _r("412-5", "QCS-4.1-02"),
+          _r("rfc_5280", "§4.2.1.3, §4.2.1.9 (consentite); §4.2.1.1, §4.2.1.2, §4.2.2.1 (non critiche)")), _EE),
     Rule("C-02", _C, "authorityKeyIdentifier presente con keyIdentifier", Modal.SHALL, _T,
          (_r("412-2", "GEN-4.3.1-1"),), _EE),
     Rule("C-03", _C, "keyUsage presente e di uno solo dei tipi A-F della Table 1", Modal.SHALL, _T,

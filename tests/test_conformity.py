@@ -283,11 +283,155 @@ def test_ca_e_risponditore_ocsp_non_ricevono_le_regole_degli_utenti_finali() -> 
 # --- C. estensioni ---
 
 
-def test_c01_estensioni_critiche() -> None:
+def _c01(cert: x509.Certificate) -> object:
+    return finding(cert, "C-01")
+
+
+def test_c01_basic_constraints_critico_con_ca_false_non_e_un_errore() -> None:
+    """Regressione: RFC 5280 §4.2.1.9 consente basicConstraints critico negli end-entity."""
     cert = make_cert(extra=[(x509.BasicConstraints(ca=False, path_length=None), True)])
-    f = finding(cert, "C-01")
-    assert f.verdict is V.FAIL and "basicConstraints" in f.found  # type: ignore[attr-defined]
+    f = _c01(cert)
+    assert f.verdict is V.PASS  # type: ignore[attr-defined]
+    assert "basicConstraints" in f.found and "RFC 5280 §4.2.1.9" in f.found  # type: ignore[attr-defined]
+    assert "MAY appear as a critical or non-critical extension" in f.found  # type: ignore[attr-defined]
+    assert f.evidence == ()  # type: ignore[attr-defined]
+    report = evaluate(cert, ConformityConfig(), NOW)
+    assert [x for x in report.findings if x.check_id == "C-01" and x.verdict is not V.PASS] == []
+
+
+def test_c01_eku_critico_resta_non_conforme_con_la_ragione() -> None:
+    eku = x509.ExtendedKeyUsage([x509.oid.ExtendedKeyUsageOID.EMAIL_PROTECTION])
+    cert = make_cert(extra=[(eku, True)])
+    f = _c01(cert)
+    assert f.verdict is V.FAIL and f.basis.value == "testo"  # type: ignore[attr-defined]
+    text = f.found  # type: ignore[attr-defined]
+    assert "GEN-4.1-2" in text and "«explicitly allowed or required»" in text
+    assert "EN 319 412-2 o da IETF RFC 5280" in text
+    assert "extendedKeyUsage" in text and "GEN-4.3.10-1" in text and "shall not" in text
+    assert "oltre a keyUsage" not in text  # il vecchio riassunto, scorretto
+    assert f.evidence == ("extendedKeyUsage [critica]",)  # type: ignore[attr-defined]
+    assert "GEN-4.1-2" in f.requirement  # type: ignore[attr-defined]
+
+
+def test_c01_basic_constraints_e_key_usage_critici_insieme_con_un_eku_critico() -> None:
+    eku = x509.ExtendedKeyUsage([x509.oid.ExtendedKeyUsageOID.EMAIL_PROTECTION])
+    cert = make_cert(
+        extra=[
+            (x509.BasicConstraints(ca=False, path_length=None), True),
+            (eku, True),
+        ]
+    )
+    text = _c01(cert).found  # type: ignore[attr-defined]
+    assert "extendedKeyUsage" in text and "La criticità non è consentita per" in text
+    assert "basicConstraints" not in text  # quella consentita non va elencata come errore
+
+
+def test_c01_solo_key_usage_e_basic_constraints_critici_sono_consentiti() -> None:
+    cert = make_cert(extra=[(x509.BasicConstraints(ca=False, path_length=None), True)])
+    f = _c01(cert)
+    assert f.verdict is V.PASS  # type: ignore[attr-defined]
+    assert "keyUsage" in f.found and "basicConstraints" in f.found  # type: ignore[attr-defined]
     assert verdicts(make_cert(ku_critical=False))["C-01"] is V.PASS
+    assert "Nessuna estensione è marcata critical" in _c01(make_cert(ku_critical=False)).found  # type: ignore[attr-defined]
+
+
+@pytest.mark.parametrize(
+    ("extension", "name", "source"),
+    [
+        (
+            x509.SubjectAlternativeName([x509.RFC822Name("a@example.test")]),
+            "subjectAltName",
+            "GEN-4.3.5-1",
+        ),
+        (
+            x509.IssuerAlternativeName([x509.RFC822Name("ca@example.test")]),
+            "issuerAltName",
+            "GEN-4.3.6-1",
+        ),
+        (
+            x509.CRLDistributionPoints(
+                [
+                    x509.DistributionPoint(
+                        [x509.UniformResourceIdentifier("http://x.test/a.crl")], None, None, None
+                    )
+                ]
+            ),
+            "cRLDistributionPoints",
+            "GEN-4.3.11-5",
+        ),
+        (
+            x509.AuthorityInformationAccess(
+                [
+                    x509.AccessDescription(
+                        x509.oid.AuthorityInformationAccessOID.CA_ISSUERS,
+                        x509.UniformResourceIdentifier("http://x.test/ca.cer"),
+                    )
+                ]
+            ),
+            "authorityInfoAccess",
+            "RFC 5280 §4.2.2.1",
+        ),
+        (
+            x509.SubjectKeyIdentifier.from_public_key(_KEY.public_key()),
+            "subjectKeyIdentifier",
+            "RFC 5280 §4.2.1.2",
+        ),
+    ],
+)
+def test_c01_estensioni_con_regola_specifica(
+    extension: x509.ExtensionType, name: str, source: str
+) -> None:
+    f = _c01(make_cert(extra=[(extension, True)]))
+    assert f.verdict is V.FAIL and f.basis.value == "testo"  # type: ignore[attr-defined]
+    assert name in f.found and source in f.found  # type: ignore[attr-defined]
+
+
+def test_c01_aki_e_qcstatements_critici() -> None:
+    aki = x509.AuthorityKeyIdentifier.from_issuer_public_key(_CA_KEY.public_key())
+    f = _c01(make_cert(aki=False, extra=[(aki, True)]))
+    assert f.verdict is V.FAIL and "RFC 5280 §4.2.1.1" in f.found  # type: ignore[attr-defined]
+    qc = _c01(make_cert(qc_critical=True))
+    assert qc.verdict is V.FAIL and "QCS-4.1-02" in qc.found  # type: ignore[attr-defined]
+
+
+def test_c01_san_critico_con_subject_vuoto_segnala_il_conflitto_tra_le_fonti() -> None:
+    san = x509.SubjectAlternativeName([x509.RFC822Name("a@example.test")])
+    empty = make_cert(subject=[], extra=[(san, True)])
+    # un subject vuoto: la fixture usa un nome predefinito, quindi lo si costruisce a parte
+    builder = (
+        x509.CertificateBuilder()
+        .subject_name(x509.Name([]))
+        .issuer_name(x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "CA Prova")]))
+        .public_key(_KEY.public_key())
+        .serial_number(7)
+        .not_valid_before(NOW - timedelta(days=1))
+        .not_valid_after(NOW + timedelta(days=30))
+        .add_extension(san, True)
+    )
+    cert = builder.sign(_CA_KEY, hashes.SHA256())
+    f = _c01(cert)
+    assert f.verdict is V.FAIL  # type: ignore[attr-defined]
+    assert "subject è vuoto" in f.found and "§4.1.2.6" in f.found  # type: ignore[attr-defined]
+    assert "prevale" in f.found  # type: ignore[attr-defined]
+    assert "subject è vuoto" not in _c01(empty).found  # type: ignore[attr-defined]
+
+
+def test_c01_estensione_sconosciuta_critica_e_derivata() -> None:
+    unknown = x509.UnrecognizedExtension(ObjectIdentifier("1.2.3.4.5.6"), b"\x05\x00")
+    f = _c01(make_cert(extra=[(unknown, True)]))
+    assert f.verdict is V.FAIL and f.basis.value == "derivata"  # type: ignore[attr-defined]
+    assert "1.2.3.4.5.6" in f.found and "nessuna fonte consente la criticità" in f.found  # type: ignore[attr-defined]
+    eku = x509.ExtendedKeyUsage([x509.oid.ExtendedKeyUsageOID.EMAIL_PROTECTION])
+    mixed = _c01(make_cert(extra=[(unknown, True), (eku, True)]))
+    assert mixed.basis.value == "derivata"  # type: ignore[attr-defined]  # basta una regola derivata
+
+
+def test_c01_non_giudica_cio_che_giudicano_altri_controlli() -> None:
+    cert = make_cert(pols_critical=True)
+    v = verdicts(cert)
+    assert v["C-01"] is V.PASS and v["C-08"] is V.WARN  # certificatePolicies critica: solo C-08
+    inhibit = verdicts(make_cert(extra=[(x509.InhibitAnyPolicy(0), True)]))
+    assert inhibit["C-01"] is V.PASS and inhibit["C-09"] is V.FAIL  # la presenza è già C-09
 
 
 def test_c02_aki() -> None:
@@ -604,7 +748,7 @@ def test_conteggi_e_ordine_del_rapporto() -> None:
     assert ids == [rule.check_id for rule in CATALOG]
     assert sum(report.count(v) for v in Verdict) == len(report.findings)
     assert report.count(V.FAIL) >= 1
-    assert report.catalog_version == "0.6" and report.evaluated_at == NOW
+    assert report.catalog_version == "0.7" and report.evaluated_at == NOW
     assert replace(report.config, expected_qualified=False) != report.config
 
 

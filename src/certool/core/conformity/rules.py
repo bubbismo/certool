@@ -12,6 +12,7 @@ from cryptography import x509
 
 from certool.core import der
 from certool.core.conformity import context as c
+from certool.core.conformity import criticality as crit
 from certool.core.conformity.context import CertContext
 from certool.core.conformity.model import (
     Basis,
@@ -133,14 +134,48 @@ def _critical_extensions(ctx: CertContext) -> list[str]:
 
 @check("C-01")
 def c01(ctx: CertContext) -> Outcome:
-    offenders = [o for o in _critical_extensions(ctx) if o != c.OID_KEY_USAGE]
-    if offenders:
-        return _fail(
-            f"Estensioni critiche non consentite: {_names(offenders)}.",
-            *[oid_text(o) for o in offenders],
+    """Criticità vietata se non «explicitly allowed or required» (GEN-4.1-2), con la ragione."""
+    allowed: list[str] = []
+    problems: list[str] = []
+    evidence: list[str] = []
+    derived = False
+    for oid in _critical_extensions(ctx):
+        if oid in crit.ALLOWED_CRITICAL:
+            item = crit.ALLOWED_CRITICAL[oid]
+            allowed.append(f"{item.name} ({item.source})")
+        elif oid in crit.FORBIDDEN_CRITICAL:
+            forbidden = crit.FORBIDDEN_CRITICAL[oid]
+            problems.append(f"{forbidden.name}: {forbidden.reason}")
+            evidence.append(f"{forbidden.name} [critica]")
+            derived = derived or forbidden.basis is Basis.DERIVED
+        elif oid in crit.HANDLED_ELSEWHERE:
+            continue
+        else:
+            name = oid_text(oid)
+            problems.append(f"{name}: {crit.UNLISTED_REASON}")
+            evidence.append(f"{name} [critica]")
+            derived = True
+    san = ctx.ext(c.OID_SAN)
+    if san is not None and san.critical and not list(ctx.cert.subject):
+        problems.append(
+            "il subject è vuoto: RFC 5280 §4.1.2.6 richiederebbe subjectAltName critical, ma "
+            "EN 319 412-2 GEN-4.3.5-1 lo vieta e prevale perché più specifica"
         )
-    critical = _critical_extensions(ctx)
-    return _pass("Nessuna estensione critica" + (" oltre a keyUsage." if critical else "."))
+    if problems:
+        found = f"{crit.GEN_4_1_2}. La criticità non è consentita per: " + "; ".join(problems) + "."
+        return Outcome(
+            Verdict.FAIL,
+            found,
+            tuple(evidence),
+            basis=Basis.DERIVED if derived else Basis.TEXT,
+        )
+    if allowed:
+        return _pass(
+            "Nessuna estensione critica non consentita. Critiche presenti e consentite: "
+            + "; ".join(allowed)
+            + "."
+        )
+    return _pass("Nessuna estensione è marcata critical.")
 
 
 @check("C-02")
