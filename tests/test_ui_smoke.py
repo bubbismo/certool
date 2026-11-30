@@ -166,15 +166,13 @@ def _open_cert_window(cert: x509.Certificate, tmp_path: Path) -> MainWindow:
     return window
 
 
-def test_pannello_ha_quattro_viste(self_signed_cert: x509.Certificate, tmp_path: Path) -> None:
+def test_pannello_ha_quattro_viste_per_un_certificato(
+    self_signed_cert: x509.Certificate, tmp_path: Path
+) -> None:
     window = _open_cert_window(self_signed_cert, tmp_path)
     panel = window._detail
-    assert [panel.tabText(i) for i in range(panel.count())] == [
-        "Riepilogo",
-        "Tutti i campi",
-        "Testo",
-        "ASN.1",
-    ]
+    visible = [panel.tabText(i) for i in range(panel.count()) if panel.isTabVisible(i)]
+    assert visible == ["Riepilogo", "Tutti i campi", "Testo", "ASN.1"]  # «Revocati» è per le CRL
     labels = panel.tree.top_level_labels()
     assert labels[0] == "Versione"
     assert "Chiave pubblica del soggetto" in labels

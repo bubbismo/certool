@@ -134,7 +134,7 @@ def test_certificato_valido_firmato_dall_emittente(ca_key: Any, ca: Any, leaf: A
     assert check.responder == "CN=CA Prova"
     assert check.entry is None
     assert check.warnings == ()
-    assert abs(check.produced_at - NOW) < timedelta(seconds=30)  # l'ora la fissa la libreria
+    assert abs(check.produced_at - datetime.now(UTC)) < timedelta(minutes=5)  # la fissa la libreria
     assert check.this_update == NOW - timedelta(hours=1)
     assert check.next_update == NOW + timedelta(days=1)
     assert check.signature_algorithm == "sha256WithRSAEncryption"

@@ -4,9 +4,11 @@ La rete parte solo dopo che l'utente ha letto e confermato l'elenco degli indiri
 verranno contattati. Nessuna richiesta parte in altro modo.
 """
 
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
+from urllib.parse import urlsplit
 
 from PySide6.QtCore import QEventLoop, Qt, QThread
 from PySide6.QtWidgets import (
@@ -21,6 +23,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from certool.services.crl import save_crl_bytes
 from certool.services.errors import CerToolError
 from certool.services.models import Freshness, ResponderRole, RevocationStatus
 from certool.services.revocation import (
@@ -235,8 +238,15 @@ def _run_request(
 
 
 class _ResultDialog(QDialog):
-    def __init__(self, parent: QWidget, subject: str, outcome: CrlOutcome | OcspOutcome) -> None:
+    def __init__(
+        self,
+        parent: QWidget,
+        subject: str,
+        outcome: CrlOutcome | OcspOutcome,
+        can_analyze: bool = False,
+    ) -> None:
         super().__init__(parent)
+        self.analyze_requested = False
         view = _view_for(outcome)
         self.setWindowTitle(view.title)
         self.setMinimumWidth(560)
@@ -265,11 +275,45 @@ class _ResultDialog(QDialog):
             layout.addWidget(note)
         buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Close)
         buttons.rejected.connect(self.reject)
+        if isinstance(outcome, CrlOutcome) and outcome.data:
+            if can_analyze:
+                analyze = buttons.addButton(
+                    "Analizza la CRL", QDialogButtonBox.ButtonRole.ActionRole
+                )
+                analyze.clicked.connect(self._analyze)
+            save = buttons.addButton("Salva la CRL...", QDialogButtonBox.ButtonRole.ActionRole)
+            save.clicked.connect(lambda: self._save_crl(outcome))
         layout.addWidget(buttons)
 
+    def _analyze(self) -> None:
+        self.analyze_requested = True
+        self.accept()
 
-def _show_outcome(parent: QWidget, subject: str, outcome: CrlOutcome | OcspOutcome) -> None:
-    _ResultDialog(parent, subject, outcome).exec()
+    def _save_crl(self, outcome: CrlOutcome) -> None:
+        name, _ = QFileDialog.getSaveFileName(self, "Salva la CRL", "crl.crl", "CRL (*.crl)")
+        if not name:
+            return
+        try:
+            save_crl_bytes(outcome.data, Path(name))
+        except CerToolError as exc:
+            QMessageBox.warning(self, "Impossibile salvare", str(exc))
+
+
+def _crl_name(url: str) -> str:
+    last = urlsplit(url).path.rsplit("/", 1)[-1]
+    return last or "CRL scaricata"
+
+
+def _show_outcome(
+    parent: QWidget,
+    subject: str,
+    outcome: CrlOutcome | OcspOutcome,
+    on_analyze_crl: Callable[[bytes, str], None] | None = None,
+) -> None:
+    dialog = _ResultDialog(parent, subject, outcome, can_analyze=on_analyze_crl is not None)
+    dialog.exec()
+    if dialog.analyze_requested and on_analyze_crl is not None and isinstance(outcome, CrlOutcome):
+        on_analyze_crl(outcome.data, _crl_name(outcome.url))
 
 
 _CA_FILE_FILTER = "Certificati (*.cer *.crt *.pem *.der);;Tutti i file (*.*)"
@@ -314,6 +358,7 @@ def run_revocation_check(
     password: str | None,
     cert_index: int,
     method: RevocationMethod = RevocationMethod.CRL,
+    on_analyze_crl: Callable[[bytes, str], None] | None = None,
 ) -> None:
     issuer_files: list[Path] = []
     retry_reason: str | None = None
@@ -354,4 +399,4 @@ def run_revocation_check(
         return
     outcome = _run_request(parent, plan, source, password, cert_index, tuple(issuer_files), method)
     if outcome is not None:
-        _show_outcome(parent, plan.subject, outcome)
+        _show_outcome(parent, plan.subject, outcome, on_analyze_crl)

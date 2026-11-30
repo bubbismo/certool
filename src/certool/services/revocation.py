@@ -135,6 +135,7 @@ class CrlOutcome:
     url: str  # la CRL effettivamente usata
     check: CrlCheck
     failed_attempts: tuple[UrlAttempt, ...]  # URL provati prima che andasse a buon fine
+    data: bytes = b""  # la CRL scaricata, così com'è: serve per analizzarla o salvarla
 
 
 @dataclass(frozen=True)
@@ -297,7 +298,7 @@ def check_crl(
         except CerToolError as exc:
             attempts.append(UrlAttempt(url, str(exc)))
             continue
-        outcome = CrlOutcome(url, check, tuple(attempts))
+        outcome = CrlOutcome(url, check, tuple(attempts), response.body)
         if check.signature_valid:
             log.info("Verifica CRL completata: %s", check.status.value)
             return outcome

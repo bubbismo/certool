@@ -5,10 +5,12 @@ from PySide6.QtWidgets import QFormLayout, QLabel, QScrollArea, QWidget
 
 from certool.services.models import (
     CertInfo,
+    CrlInfo,
     CsrInfo,
     ExpiryInfo,
     ExpiryStatus,
     ExtensionInfo,
+    Freshness,
     KeyInfo,
     NameAttribute,
 )
@@ -105,6 +107,47 @@ class CertDetailView(QScrollArea):
         for name, value in info.other_attributes:
             self.add_row(f"Attributo {name}", value)
         self._add_extensions(info.extensions, "Estensioni richieste")
+
+    def show_crl(self, info: CrlInfo, signature_text: str, signature_color: str | None) -> None:
+        self.clear()
+        kind = "Differenziale (delta)" if info.is_delta else "Completa"
+        if info.is_delta and info.base_crl_number is not None:
+            kind += f", si appoggia alla CRL di base n. {info.base_crl_number}"
+        rows = [
+            ("Emittente", _fmt_name(info.issuer_attributes)),
+            ("Tipo", kind),
+            (
+                "Numero della CRL",
+                str(info.crl_number) if info.crl_number is not None else "non indicato",
+            ),
+            ("Versione", info.version),
+            ("Data di emissione", _fmt_date(info.this_update)),
+            (
+                "Prossimo aggiornamento",
+                _fmt_date(info.next_update) if info.next_update else "non indicato",
+            ),
+            ("Certificati revocati", str(info.revoked_count)),
+            ("Algoritmo di firma", f"{info.signature_algorithm} ({info.signature_algorithm_oid})"),
+            ("Impronta SHA-1", info.sha1),
+            ("Impronta SHA-256", info.sha256),
+        ]
+        for label, value in rows:
+            self.add_row(label, value)
+        if info.freshness is Freshness.EXPIRED:
+            self.add_row(
+                "Validità",
+                "SCADUTA: il prossimo aggiornamento è già passato",
+                color="#d93025",
+                bold=True,
+            )
+        elif info.freshness is Freshness.NO_NEXT_UPDATE:
+            self.add_row("Validità", "senza data di scadenza (nessun «prossimo aggiornamento»)")
+        else:
+            self.add_row("Validità", "in corso", color="#1e8e3e", bold=True)
+        self.add_row(
+            "Firma della CRL", signature_text, color=signature_color, bold=bool(signature_color)
+        )
+        self._add_extensions(info.extensions, "Estensioni")
 
     def _add_extensions(self, extensions: tuple[ExtensionInfo, ...], heading: str) -> None:
         if extensions:

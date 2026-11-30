@@ -75,20 +75,6 @@ def _aki(ext: x509.AuthorityKeyIdentifier) -> list[str]:
     return lines
 
 
-# Estensioni "a righe": un elenco semplice di valori
-_DECODERS: dict[type, Callable[..., list[str]]] = {
-    x509.KeyUsage: _key_usage,
-    x509.ExtendedKeyUsage: lambda e: [oid_label(o) for o in e],
-    x509.SubjectAlternativeName: lambda e: [format_general_name(n) for n in e],
-    x509.IssuerAlternativeName: lambda e: [format_general_name(n) for n in e],
-    x509.BasicConstraints: _basic_constraints,
-    x509.SubjectKeyIdentifier: lambda e: [hex_bytes(e.digest)],
-    x509.AuthorityKeyIdentifier: _aki,
-}
-
-
-# --- estensioni ad albero ---
-
 REASON_NAMES = {
     "unspecified": "non specificato",
     "key_compromise": "compromissione della chiave",
@@ -101,6 +87,26 @@ REASON_NAMES = {
     "aa_compromise": "compromissione della AA",
     "remove_from_crl": "rimosso dalla CRL",
 }
+
+
+# Estensioni "a righe": un elenco semplice di valori
+_DECODERS: dict[type, Callable[..., list[str]]] = {
+    x509.KeyUsage: _key_usage,
+    x509.ExtendedKeyUsage: lambda e: [oid_label(o) for o in e],
+    x509.SubjectAlternativeName: lambda e: [format_general_name(n) for n in e],
+    x509.IssuerAlternativeName: lambda e: [format_general_name(n) for n in e],
+    x509.BasicConstraints: _basic_constraints,
+    x509.SubjectKeyIdentifier: lambda e: [hex_bytes(e.digest)],
+    x509.AuthorityKeyIdentifier: _aki,
+    x509.CRLNumber: lambda e: [str(e.crl_number)],
+    x509.DeltaCRLIndicator: lambda e: [f"CRL di base numero {e.crl_number}"],
+    x509.CRLReason: lambda e: [REASON_NAMES.get(e.reason.name, e.reason.name)],
+    x509.InvalidityDate: lambda e: [e.invalidity_date_utc.strftime("%d/%m/%Y %H:%M:%S UTC")],
+    x509.CertificateIssuer: lambda e: [format_general_name(n) for n in e],
+}
+
+
+# --- estensioni ad albero ---
 
 
 def _general_names(label: str, names: object) -> DetailNode:
@@ -188,7 +194,27 @@ def _scts(ext: x509.PrecertificateSignedCertificateTimestamps) -> list[DetailNod
     ]
 
 
+def _issuing_distribution_point(ext: x509.IssuingDistributionPoint) -> list[DetailNode]:
+    nodes = []
+    if ext.full_name:
+        nodes.append(_general_names("Nome completo", ext.full_name))
+    if ext.relative_name is not None:
+        nodes.append(DetailNode("Nome relativo", ext.relative_name.rfc4514_string()))
+    flags = [
+        ("Solo certificati utente finale", ext.only_contains_user_certs),
+        ("Solo certificati di CA", ext.only_contains_ca_certs),
+        ("Solo certificati di attributo", ext.only_contains_attribute_certs),
+        ("CRL indiretta", ext.indirect_crl),
+    ]
+    nodes.extend(DetailNode(label, "sì") for label, active in flags if active)
+    if ext.only_some_reasons:
+        reasons = ", ".join(sorted(REASON_NAMES.get(r.name, r.name) for r in ext.only_some_reasons))
+        nodes.append(DetailNode("Solo alcuni motivi", reasons))
+    return nodes
+
+
 _NODE_DECODERS: dict[type, Callable[..., list[DetailNode]]] = {
+    x509.IssuingDistributionPoint: _issuing_distribution_point,
     x509.CertificatePolicies: _policies,
     x509.CRLDistributionPoints: _distribution_points,
     x509.FreshestCRL: _distribution_points,

@@ -12,8 +12,9 @@ from cryptography.hazmat.primitives.asymmetric.types import PublicKeyTypes
 from certool.core import der
 from certool.core.asn1_dump import dump_der
 from certool.core.certificate import describe_key
+from certool.core.crl import describe_crl
 from certool.core.csr import describe_csr
-from certool.core.extensions import describe_extensions
+from certool.core.extensions import describe_extension_list, describe_extensions
 from certool.core.models import DetailNode, ExtensionInfo
 from certool.core.oids import oid_text
 
@@ -304,5 +305,152 @@ def csr_asn1(csr: x509.CertificateSigningRequest) -> tuple[DetailNode, ...]:
         _named(info, "certificationRequestInfo", info_children),
         _named(algorithm, "signatureAlgorithm"),
         _named(signature, "signature"),
+    )
+    return (DetailNode(root.label, root.value, named),)
+
+
+# --- CRL ---
+
+MAX_TREE_ENTRIES = (
+    500  # voci revocate mostrate nell'albero; l'elenco completo è nella scheda dei revocati
+)
+
+
+def _crl_entry_node(revoked: x509.RevokedCertificate) -> DetailNode:
+    serial = f"{revoked.serial_number:X}"
+    children = [
+        DetailNode(
+            "Numero di serie", serial, (DetailNode("Decimale", str(revoked.serial_number)),)
+        ),
+        DetailNode("Data di revoca", _date(revoked.revocation_date_utc)),
+    ]
+    try:
+        extensions = describe_extension_list(revoked.extensions)
+    except ValueError:
+        extensions = ()
+    for ext in extensions:
+        title = ext.name + (" [critica]" if ext.critical else "")
+        children.append(DetailNode(title, "", ext.nodes))
+    reason = next((e for e in extensions if e.oid == "2.5.29.21"), None)
+    summary = f"{_date(revoked.revocation_date_utc)}" + (
+        f" — {reason.values[0]}" if reason and reason.values else ""
+    )
+    return DetailNode(f"Revocato: {serial}", summary, tuple(children))
+
+
+def crl_tree(crl: x509.CertificateRevocationList) -> tuple[DetailNode, ...]:
+    """Tutti i campi di una CRL, come `certificate_tree` fa per i certificati."""
+    info = describe_crl(crl)
+    oid = crl.signature_algorithm_oid
+    hash_algorithm = crl.signature_hash_algorithm
+    algorithm_children = (DetailNode("Hash", hash_algorithm.name),) if hash_algorithm else ()
+    update_children = [DetailNode("Data di emissione", _date(info.this_update))]
+    if info.next_update is not None:
+        update_children.append(DetailNode("Prossimo aggiornamento", _date(info.next_update)))
+    else:
+        update_children.append(DetailNode("Prossimo aggiornamento", "non indicato"))
+    nodes = [
+        DetailNode("Versione", info.version),
+        DetailNode("Algoritmo di firma", oid_text(oid.dotted_string), algorithm_children),
+        _name_node("Emittente", crl.issuer),
+        DetailNode("Validità", "", tuple(update_children)),
+    ]
+    if info.crl_number is not None:
+        nodes.append(DetailNode("Numero della CRL", str(info.crl_number)))
+    if info.is_delta:
+        nodes.append(
+            DetailNode(
+                "Tipo",
+                "differenziale (delta)",
+                (DetailNode("CRL di base numero", str(info.base_crl_number)),),
+            )
+        )
+    else:
+        nodes.append(DetailNode("Tipo", "completa"))
+    extensions = _extensions_node(info.extensions)
+    if extensions is not None:
+        nodes.append(extensions)
+    entries = []
+    for index, revoked in enumerate(crl):
+        if index >= MAX_TREE_ENTRIES:
+            entries.append(
+                DetailNode(
+                    f"… altre {info.revoked_count - MAX_TREE_ENTRIES} voci non mostrate qui",
+                    "usa la scheda «Revocati» per l'elenco completo e la ricerca",
+                )
+            )
+            break
+        entries.append(_crl_entry_node(revoked))
+    nodes.append(DetailNode(f"Certificati revocati ({info.revoked_count})", "", tuple(entries)))
+    nodes.append(
+        DetailNode(
+            "Valore della firma",
+            hex_full(crl.signature),
+            (DetailNode("Lunghezza", f"{len(crl.signature) * 8} bit"),),
+        )
+    )
+    nodes.append(
+        DetailNode(
+            "Impronte della CRL",
+            "",
+            (DetailNode("SHA-1", info.sha1), DetailNode("SHA-256", info.sha256)),
+        )
+    )
+    return tuple(nodes)
+
+
+def _name_crl_tbs(tbs: DetailNode) -> DetailNode:
+    """Nomi dei campi di TBSCertList: i facoltativi si riconoscono dal tipo e dalla posizione."""
+    names = iter(["signature", "issuer", "thisUpdate"])
+    result = []
+    after_this_update = False
+    for index, child in enumerate(tbs.children):
+        tag = child.label.split(" ", 1)[0]
+        if index == 0 and tag == "INTEGER":
+            result.append(_named(child, "version"))
+            continue
+        if after_this_update:
+            if tag in ("UTCTime", "GeneralizedTime"):
+                result.append(_named(child, "nextUpdate"))
+            elif tag == "SEQUENCE":
+                result.append(_name_crl_entries(child))
+            elif tag == "[0]":
+                result.append(_name_extensions_as(child, "crlExtensions"))
+            else:
+                result.append(child)
+            continue
+        name = next(names, None)
+        result.append(_named(child, name) if name else child)
+        after_this_update = name == "thisUpdate"
+    return _named(tbs, "tbsCertList", tuple(result))
+
+
+def _name_crl_entries(entries: DetailNode) -> DetailNode:
+    named = []
+    for entry in entries.children:
+        parts = _name_children(
+            entry.children, ["userCertificate", "revocationDate", "crlEntryExtensions"], {}
+        )
+        named.append(_named(entry, "revokedCertificate", parts))
+    return _named(entries, "revokedCertificates", tuple(named))
+
+
+def _name_extensions_as(wrapper: DetailNode, name: str) -> DetailNode:
+    renamed = _name_extensions(wrapper)
+    head, sep, meta = wrapper.label.partition("  [@")
+    return DetailNode(f"{head} — {name}{sep}{meta}", renamed.value, renamed.children)
+
+
+def crl_asn1(crl: x509.CertificateRevocationList) -> tuple[DetailNode, ...]:
+    """L'intera CRL in ASN.1, con posizioni, lunghezze e i nomi dei campi RFC 5280."""
+    nodes = dump_der(crl.public_bytes(serialization.Encoding.DER), full=True)
+    root = nodes[0]
+    if len(root.children) != 3:
+        return nodes
+    tbs, algorithm, signature = root.children
+    named = (
+        _name_crl_tbs(tbs),
+        _named(algorithm, "signatureAlgorithm"),
+        _named(signature, "signatureValue"),
     )
     return (DetailNode(root.label, root.value, named),)

@@ -170,7 +170,7 @@ def spy(monkeypatch: pytest.MonkeyPatch) -> _Spy:
     monkeypatch.setattr(
         revocation_flow,
         "_show_outcome",
-        lambda parent, subject, outcome: spy.shown.append((subject, outcome)),
+        lambda parent, subject, outcome, *rest: spy.shown.append((subject, outcome)),
     )
     monkeypatch.setattr(
         QMessageBox,

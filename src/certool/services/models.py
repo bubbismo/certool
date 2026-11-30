@@ -1,6 +1,7 @@
 """Modelli dati esposti all'interfaccia (ri-esportati dal core)."""
 
 from certool.core.conversion import ConvertFormat
+from certool.core.crl import CrlInfo, CrlSignatureResult, RevokedItem
 from certool.core.detect import ContentKind, DetectedFormat, Encoding
 from certool.core.diff import DiffCounts, DiffNode, DiffStatus, filter_differences
 from certool.core.export import OutputFormat
@@ -31,6 +32,8 @@ __all__ = [
     "ChainReport",
     "ConvertFormat",
     "ContentKind",
+    "CrlInfo",
+    "CrlSignatureResult",
     "CsrInfo",
     "DetectedFormat",
     "DetailNode",
@@ -49,5 +52,6 @@ __all__ = [
     "Pkcs12Profile",
     "Pkcs12Protection",
     "ResponderRole",
+    "RevokedItem",
     "RevocationStatus",
 ]

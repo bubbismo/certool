@@ -115,14 +115,14 @@ def load_crl(data: bytes) -> x509.CertificateRevocationList:
         ) from exc
 
 
-def _signature_valid(crl: x509.CertificateRevocationList, issuer: x509.Certificate) -> bool:
+def crl_signature_valid(crl: x509.CertificateRevocationList, issuer: x509.Certificate) -> bool:
     try:
         return crl.is_signature_valid(issuer.public_key())  # type: ignore[arg-type]
     except (UnsupportedAlgorithm, ValueError, TypeError):
         return False
 
 
-def _freshness(next_update: datetime | None, now: datetime) -> Freshness:
+def freshness_of(next_update: datetime | None, now: datetime) -> Freshness:
     if next_update is None:
         return Freshness.NO_NEXT_UPDATE
     if now > next_update:
@@ -170,8 +170,8 @@ def evaluate_crl(
     now = now or datetime.now(UTC)
     this_update = crl.last_update_utc
     next_update = crl.next_update_utc
-    freshness = _freshness(next_update, now)
-    signature = _signature_valid(crl, issuer)
+    freshness = freshness_of(next_update, now)
+    signature = crl_signature_valid(crl, issuer)
     issuer_matches = crl.issuer == issuer.subject
     is_delta = _ext(crl.extensions, x509.DeltaCRLIndicator) is not None
     number_ext = _ext(crl.extensions, x509.CRLNumber)

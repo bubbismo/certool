@@ -172,9 +172,11 @@ def test_il_piano_non_usa_la_rete(
 def test_certificato_valido(pki: dict[str, Any], tmp_path: Path) -> None:
     path = _p12(tmp_path, pki)
     plan = plan_revocation_check(path, "pw", 0)
-    fake = FakeNetwork({URL1: _crl_bytes(pki["ca_key"], revoked=(999,))})
+    crl_data = _crl_bytes(pki["ca_key"], revoked=(999,))
+    fake = FakeNetwork({URL1: crl_data})
     outcome = check_crl(plan, path, "pw", 0, fetch=fake, now=NOW)
     assert outcome.check.status is RevocationStatus.GOOD
+    assert outcome.data == crl_data  # la CRL scaricata è disponibile per analisi e salvataggio
     assert outcome.url == URL1
     assert outcome.failed_attempts == ()
     assert [call[0] for call in fake.calls] == [URL1]  # si ferma al primo URL riuscito

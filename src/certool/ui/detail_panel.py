@@ -2,8 +2,16 @@
 
 from PySide6.QtWidgets import QTabWidget
 
-from certool.services.models import CertInfo, CsrInfo, DetailNode, ExpiryInfo
+from certool.services.models import (
+    CertInfo,
+    CrlInfo,
+    CsrInfo,
+    DetailNode,
+    ExpiryInfo,
+    RevokedItem,
+)
 from certool.ui.cert_detail_view import CertDetailView
+from certool.ui.revoked_view import RevokedView
 from certool.ui.text_view import DetailTextView
 from certool.ui.tree_view import DetailTreeView
 
@@ -19,12 +27,16 @@ class DetailPanel(QTabWidget):
         self.addTab(self.tree, "Tutti i campi")
         self.addTab(self.text, "Testo")
         self.addTab(self.asn1, "ASN.1")
+        self.revoked = RevokedView()
+        self._revoked_index = self.addTab(self.revoked, "Revocati")
+        self.setTabVisible(self._revoked_index, False)  # solo per le CRL
 
     def clear(self) -> None:
         self.summary.clear()
         self.tree.clear()
         self.text.clear()
         self.asn1.clear()
+        self.revoked.clear()
 
     def show_certificate(
         self,
@@ -34,6 +46,7 @@ class DetailPanel(QTabWidget):
         nodes: tuple[DetailNode, ...],
         asn1: tuple[DetailNode, ...],
     ) -> None:
+        self._show_revoked_tab(False)
         self.summary.show_certificate(info, expiry, chain_text)
         self.tree.set_nodes(nodes)
         self.asn1.set_nodes(asn1)
@@ -42,10 +55,36 @@ class DetailPanel(QTabWidget):
     def show_csr(
         self, info: CsrInfo, nodes: tuple[DetailNode, ...], asn1: tuple[DetailNode, ...]
     ) -> None:
+        self._show_revoked_tab(False)
         self.summary.show_csr(info)
         self.tree.set_nodes(nodes)
         self.asn1.set_nodes(asn1)
         self.text.set_nodes(nodes, "richiesta")
+
+    def show_crl(
+        self,
+        info: CrlInfo,
+        signature_text: str,
+        signature_color: str | None,
+        nodes: tuple[DetailNode, ...],
+        asn1: tuple[DetailNode, ...],
+        revoked: tuple[RevokedItem, ...],
+    ) -> None:
+        self._show_revoked_tab(True)
+        self.summary.show_crl(info, signature_text, signature_color)
+        self.tree.set_nodes(nodes)
+        self.asn1.set_nodes(asn1)
+        self.text.set_nodes(nodes, "crl")
+        self.revoked.set_items(revoked)
+
+    def update_crl_signature(self, info: CrlInfo, text: str, color: str | None) -> None:
+        """Aggiorna solo la riga della firma nel riepilogo (dopo la verifica con la CA)."""
+        self.summary.show_crl(info, text, color)
+
+    def _show_revoked_tab(self, visible: bool) -> None:
+        self.setTabVisible(self._revoked_index, visible)
+        if not visible and self.currentIndex() == self._revoked_index:
+            self.setCurrentIndex(0)
 
 
 def _file_stem(info: CertInfo) -> str:

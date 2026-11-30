@@ -268,9 +268,10 @@ def test_tipi_visualizzabili_e_messaggi(objects: dict[ContentKind, bytes]) -> No
     assert is_viewable(detect_format(objects[ContentKind.CERTIFICATE]))
     assert is_viewable(detect_format(objects[ContentKind.PKCS12]))
     assert is_viewable(detect_format(objects[ContentKind.CSR]))
-    crl = detect_format(objects[ContentKind.CRL])
-    assert not is_viewable(crl)
-    assert "CRL" in not_viewable_message(crl)
+    assert is_viewable(detect_format(objects[ContentKind.CRL]))
+    ocsp = detect_format(objects[ContentKind.OCSP_RESPONSE])
+    assert not is_viewable(ocsp)
+    assert "OCSP" in not_viewable_message(ocsp)
     key = detect_format(objects[ContentKind.PRIVATE_KEY])
     assert "Converti" in not_viewable_message(key)
     assert "DER" in detect_format(objects[ContentKind.CRL]).description

@@ -68,17 +68,15 @@ def test_base64_senza_intestazioni_e_dichiarato_base64(
     assert inspect_bytes(raw, "a.txt").source_format == "Base64"
 
 
-def test_crl_riconosciuta_ma_non_ancora_visualizzabile(
-    rsa_key: rsa.RSAPrivateKey, tmp_path: Path, spy: _Spy
-) -> None:
+def test_tipo_riconosciuto_ma_non_ancora_visualizzabile(tmp_path: Path, spy: _Spy) -> None:
     _app = QApplication.instance() or QApplication([])
-    path = tmp_path / "lista.crl"
-    path.write_bytes(_crl_bytes(rsa_key))
+    path = tmp_path / "documento.dat"
+    path.write_bytes(b"%PDF-1.7\n%\xe2\xe3\xcf\xd3\n1 0 obj\n")
     window = MainWindow()
     window.open_path(path)
     assert window._chain.count() == 0
     assert len(spy.messages) == 1
-    assert "CRL" in spy.messages[0][1]
+    assert "PDF" in spy.messages[0][1]
 
 
 def test_chiave_privata_indica_dove_convertirla(

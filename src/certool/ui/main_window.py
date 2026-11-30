@@ -18,6 +18,12 @@ from PySide6.QtWidgets import (
 )
 
 from certool import __version__
+from certool.services.crl import (
+    CrlInspection,
+    inspect_crl_bytes,
+    inspect_crl_file,
+    verify_crl_with_ca_file,
+)
 from certool.services.csr import CsrInspection, inspect_csr_file
 from certool.services.errors import CerToolError, Pkcs12PasswordError, Pkcs12PasswordRequiredError
 from certool.services.extraction import ExtractItem, unavailable_reason
@@ -55,6 +61,12 @@ _EXTRACT_HINTS = {
 FILE_FILTER = "Certificati e chiavi (*.p12 *.pfx *.pem *.crt *.cer *.der);;Tutti i file (*.*)"
 
 
+_CRL_NOT_VERIFIED = (
+    "Non verificata: usa Strumenti → «Verifica la firma della CRL con il certificato della CA...»"
+)
+_CA_FILE_FILTER = "Certificati (*.cer *.crt *.pem *.der);;Tutti i file (*.*)"
+
+
 class MainWindow(QMainWindow):
     def __init__(self) -> None:
         super().__init__()
@@ -64,6 +76,8 @@ class MainWindow(QMainWindow):
         self.setAcceptDrops(True)
         self._result: InspectionResult | None = None
         self._source: tuple[Path, str | None] | None = None  # file aperto e sua password
+        self._crl: CrlInspection | None = None  # CRL aperta (da file o scaricata)
+        self._crl_signature: tuple[str, str | None] = (_CRL_NOT_VERIFIED, None)
 
         self._placeholder = QLabel("Apri un certificato (Ctrl+O) o trascinalo qui")
         self._placeholder.setAlignment(Qt.AlignmentFlag.AlignCenter)
@@ -136,6 +150,11 @@ class MainWindow(QMainWindow):
             "il server saprà quale certificato stai controllando"
         )
         self._set_revocation_enabled(False)
+        self._verify_crl_action = tools_menu.addAction(
+            "Verifica la firma della CRL con il certificato della CA...", self._verify_crl
+        )
+        self._verify_crl_action.setToolTip("Disponibile quando è aperta una CRL")
+        self._verify_crl_action.setEnabled(False)
         tools_menu.addAction("Confronta due certificati...", self._compare)
         tools_menu.addAction("Genera chiave privata e CSR...", self._generate_csr)
         tools_menu.addAction("Crea P12 da chiave e certificato...", self._create_p12)
@@ -224,6 +243,9 @@ class MainWindow(QMainWindow):
         if detected.kind is ContentKind.CSR:
             self._open_csr(path)
             return
+        if detected.kind is ContentKind.CRL:
+            self._open_crl(path)
+            return
         if detected.kind is not ContentKind.UNKNOWN and not is_viewable(detected):
             QMessageBox.information(
                 self, "Tipo di file riconosciuto", not_viewable_message(detected)
@@ -257,9 +279,89 @@ class MainWindow(QMainWindow):
             return
         self._show_csr(inspection)
 
+    def _open_crl(self, path: Path) -> None:
+        try:
+            inspection = inspect_crl_file(path)
+        except CerToolError as exc:
+            QMessageBox.warning(self, "Impossibile aprire il file", str(exc))
+            return
+        self._show_crl(inspection)
+
+    def show_downloaded_crl(self, data: bytes, name: str) -> None:
+        """Mostra una CRL già in memoria (per esempio quella scaricata dal controllo di revoca)."""
+        try:
+            inspection = inspect_crl_bytes(data, name)
+        except CerToolError as exc:
+            QMessageBox.warning(self, "Impossibile leggere la CRL", str(exc))
+            return
+        self._show_crl(inspection)
+
     # --- visualizzazione ---
 
+    def _show_crl(self, inspection: CrlInspection) -> None:
+        self._result = None
+        self._source = None
+        self._crl = inspection
+        self._crl_signature = (_CRL_NOT_VERIFIED, None)
+        self.setWindowTitle(f"CerTool - {inspection.file_name}")
+        info = inspection.info
+        self._chain.clear()
+        self._list_title.setText("<b>Lista di revoca nel file</b>")
+        cn = next((a.value for a in info.issuer_attributes if a.label == "commonName"), None)
+        self._chain.addItem(f"CRL: {cn or info.issuer}")
+        kind = "differenziale (delta)" if info.is_delta else "completa"
+        lines = [
+            f"Formato: {inspection.source_format}",
+            f"Lista di revoca (CRL), {kind}",
+            f"Certificati revocati: {info.revoked_count}",
+        ]
+        self._summary.setText("\n".join(lines))
+        self._refresh_extract_actions(None, csr=True)
+        self._rewrite_action.setEnabled(False)
+        self._set_revocation_enabled(False)
+        self._verify_crl_action.setEnabled(True)
+        self._stack.setCurrentIndex(1)
+        text, color = self._crl_signature
+        self._detail.show_crl(
+            info, text, color, inspection.details, inspection.asn1, inspection.revoked
+        )
+
+    def _verify_crl(self) -> None:
+        crl = self._crl
+        if crl is None:
+            return
+        name, _ = QFileDialog.getOpenFileName(
+            self, "Certificato della CA che ha emesso la CRL", "", _CA_FILE_FILTER
+        )
+        if not name:
+            return
+        try:
+            result = verify_crl_with_ca_file(crl, Path(name))
+        except CerToolError as exc:
+            QMessageBox.warning(self, "Verifica non possibile", str(exc))
+            return
+        if not result.issuer_found:
+            text = (
+                "Non verificabile: il file scelto non contiene il certificato dell'emittente "
+                f"della CRL ({crl.info.issuer})."
+            )
+            color: str | None = "#e37400"
+        elif result.valid:
+            text = f"Valida ✔ (verificata con «{result.signer}»)"
+            color = "#1e8e3e"
+        else:
+            text = (
+                f"NON valida ✘: il certificato «{result.signer}» ha il nome dell'emittente, "
+                "ma la firma non corrisponde. La CRL non è affidabile."
+            )
+            color = "#d93025"
+        self._crl_signature = (text, color)
+        self._detail.update_crl_signature(crl.info, text, color)
+        QMessageBox.information(self, "Firma della CRL", text)
+
     def _show_csr(self, inspection: CsrInspection) -> None:
+        self._crl = None
+        self._verify_crl_action.setEnabled(False)
         self._result = None
         self._source = None
         self.setWindowTitle(f"CerTool - {inspection.file_name}")
@@ -282,6 +384,8 @@ class MainWindow(QMainWindow):
         self._detail.show_csr(info, inspection.details, inspection.asn1)
 
     def _show_result(self, result: InspectionResult) -> None:
+        self._crl = None
+        self._verify_crl_action.setEnabled(False)
         self._result = result
         self.setWindowTitle(f"CerTool - {result.file_name}")
         self._chain.clear()
@@ -338,7 +442,14 @@ class MainWindow(QMainWindow):
         if self._result is None or self._source is None:
             return
         path, password = self._source
-        run_revocation_check(self, path, password, max(self._chain.currentRow(), 0), method)
+        run_revocation_check(
+            self,
+            path,
+            password,
+            max(self._chain.currentRow(), 0),
+            method,
+            on_analyze_crl=self.show_downloaded_crl,
+        )
 
     def _convert(self) -> None:
         run_convert(self)

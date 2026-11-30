@@ -249,7 +249,9 @@ def spy(monkeypatch: pytest.MonkeyPatch) -> _Spy:
         QMessageBox, "warning", lambda parent, title, text: spy.messages.append((title, text))
     )
     monkeypatch.setattr(
-        revocation_flow, "_show_outcome", lambda parent, subject, outcome: spy.shown.append(outcome)
+        revocation_flow,
+        "_show_outcome",
+        lambda parent, subject, outcome, *rest: spy.shown.append(outcome),
     )
 
     def fake_ocsp(plan: Any, source: Any, password: Any, index: Any, **kw: Any) -> OcspOutcome:
@@ -354,7 +356,7 @@ def test_ogni_voce_avvia_il_proprio_metodo(
     started: list[Any] = []
     monkeypatch.setattr(
         "certool.ui.main_window.run_revocation_check",
-        lambda parent, path, password, index, method: started.append(method),
+        lambda parent, path, password, index, method, **kw: started.append(method),
     )
     path = _p12(tmp_path, ocsp=True, crl=True)
     window = MainWindow()
