@@ -97,9 +97,8 @@ Claude Code legge questo documento e prepara un piano di sviluppo, approvato da 
 - Il codice di rete sta in un modulo separato del livello infrastruttura, con timeout, gestione degli errori e test con risposte simulate.
 
 ### 8. CRL, risposte OCSP e marche temporali (RFC 3161)
-- Lettura e analisi di CRL, risposte OCSP e marche temporali, con viste uniformi a quelle dei certificati (Riepilogo, Tutti i campi, Testo, ASN.1). Le CRL esistenti sono solo in lettura.
+- Lettura e analisi di CRL, risposte OCSP e marche temporali, con viste uniformi a quelle dei certificati (Riepilogo, Tutti i campi, Testo, ASN.1). Le CRL (scaricate dai certificati o fornite come file) si analizzano e si verificano; l'app non crea né modifica CRL.
 - Verifica delle marche temporali (firma, certificato della TSA, impronta di un file). Nessuna creazione di marche.
-- Creazione di CRL nuove da certificato e chiave della CA.
 
 ### 9. Conformità e fiducia
 - Controlli di conformità ETSI (serie EN 319 412): QCStatements, policy OID, key usage, SAN, con elenco dei controlli ed esito. Le regole derivano da un catalogo scritto e rivisto dall'utente (`docs/controlli-etsi.md`).
