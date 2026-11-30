@@ -286,3 +286,23 @@ def test_finestra_offre_le_liste(qapp: QApplication, tmp_path: Path, ca: Ca) -> 
     import_trust_list(tmp_path / "it.xml")
     dialog = QualificationOptionsDialog(window, window._result, 0, "x")
     assert dialog.use_lists.isEnabled() and "(1 certificati" in dialog.use_lists.text()
+
+
+def test_confronto_chiavi_non_interpreta_la_chiave(ca: Ca, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Regressione: un certificato delle liste con chiave non caricabile non blocca la ricerca."""
+    from certool.core import trustlist as core_tl
+
+    leaf = make_leaf(ca)
+    expected = leaf.public_key().public_bytes(
+        serialization.Encoding.DER, serialization.PublicFormat.SubjectPublicKeyInfo
+    )
+    assert core_tl._spki(leaf) == expected  # stessa chiave, stessi byte di prima
+
+    class Unreadable:
+        def public_bytes(self, enc: object) -> bytes:
+            return leaf.public_bytes(enc)  # type: ignore[arg-type]
+
+        def public_key(self) -> None:
+            raise ValueError("Could not deserialize key data")
+
+    assert core_tl._spki(Unreadable()) == expected  # type: ignore[arg-type]

@@ -16,6 +16,7 @@ from datetime import UTC, datetime
 from enum import Enum
 from xml.etree.ElementTree import Element  # solo il tipo: la lettura passa da defusedxml
 
+from asn1crypto.x509 import Certificate as Asn1Certificate
 from cryptography import x509
 from cryptography.hazmat.primitives import serialization
 from defusedxml import ElementTree as SafeET
@@ -456,9 +457,12 @@ def parse_trust_list(data: bytes) -> TrustList:
 
 
 def _spki(cert: x509.Certificate) -> bytes:
-    return cert.public_key().public_bytes(
-        serialization.Encoding.DER, serialization.PublicFormat.SubjectPublicKeyInfo
-    )
+    """SubjectPublicKeyInfo del certificato, letto dai byte: non richiede di interpretare la
+    chiave, quindi funziona anche con chiavi che la libreria crittografica non sa caricare
+    (curve con parametri espliciti, algoritmi insoliti) come se ne trovano nelle liste UE."""
+    der = cert.public_bytes(serialization.Encoding.DER)
+    info = Asn1Certificate.load(der)["tbs_certificate"]["subject_public_key_info"]
+    return bytes(info.dump())
 
 
 def _cert_ski(cert: x509.Certificate) -> bytes | None:
