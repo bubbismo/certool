@@ -7,7 +7,8 @@ from pathlib import Path
 from cryptography import x509
 
 from certool.core.certificate import describe_certificate, describe_key, load_certificates
-from certool.core.models import CertInfo, ChainReport, ExpiryInfo, KeyInfo
+from certool.core.details import certificate_tree
+from certool.core.models import CertInfo, ChainReport, DetailNode, ExpiryInfo, KeyInfo
 from certool.core.pkcs12 import load_pkcs12, looks_like_pkcs12
 from certool.core.pkcs12_info import Pkcs12Protection, analyze_protection
 from certool.core.verification import (
@@ -36,6 +37,8 @@ class InspectionResult:
     key_matches_certificate: bool | None = None  # None se non c'è chiave o certificato principale
     friendly_name: str | None = None
     protection: Pkcs12Protection | None = None  # solo P12: algoritmi di cifratura e MAC
+    # albero completo dei campi, uno per certificato (stesso ordine di `certificates`)
+    details: tuple[tuple[DetailNode, ...], ...] = ()
 
 
 def inspect_file(
@@ -96,5 +99,6 @@ def _build(
         certificates=infos,
         expiry=tuple(check_expiry(i.not_before, i.not_after, now, warning_days) for i in infos),
         chain=verify_chain(certs),
+        details=tuple(certificate_tree(c) for c in certs),
         **extra,  # type: ignore[arg-type]
     )

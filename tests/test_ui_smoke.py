@@ -23,8 +23,8 @@ def test_apertura_pem_mostra_i_dettagli(self_signed_cert: x509.Certificate, tmp_
     assert window.windowTitle() == "CerTool - prova.pem"
     assert window._chain.count() == 1
     assert window._chain.item(0).text() == "Test Cert"
-    assert window._detail._form.rowCount() == 12
-    value = window._detail._form.itemAt(0, QFormLayout.ItemRole.FieldRole).widget()
+    assert window._detail.summary._form.rowCount() == 12
+    value = window._detail.summary._form.itemAt(0, QFormLayout.ItemRole.FieldRole).widget()
     assert value.isVisibleTo(window._detail)
 
 
@@ -77,7 +77,9 @@ def test_apertura_csr(rsa_key: rsa.RSAPrivateKey, tmp_path: Path) -> None:
     assert window.windowTitle() == "CerTool - r.csr"
     assert window._chain.item(0).text() == "CSR: Richiedente"
     assert "Firma: valida" in window._summary.text()
-    assert window._detail._form.rowCount() >= 6  # righe base + sezione e voci delle estensioni
+    assert (
+        window._detail.summary._form.rowCount() >= 6
+    )  # righe base + sezione e voci delle estensioni
     assert not any(a.isEnabled() for a in window._extract_actions.values())
 
 
@@ -153,3 +155,82 @@ def test_dialogo_csr_estensioni_personalizzate_e_attributi() -> None:
     dialog._custom.item(0, 0).setText("non-oid")
     dialog._validate()
     assert "OID" in dialog._error.text()
+
+
+def _open_cert_window(cert: x509.Certificate, tmp_path: Path) -> MainWindow:
+    _app = QApplication.instance() or QApplication([])
+    path = tmp_path / "c.pem"
+    path.write_bytes(cert.public_bytes(serialization.Encoding.PEM))
+    window = MainWindow()
+    window.open_path(path)
+    return window
+
+
+def test_pannello_ha_tre_viste(self_signed_cert: x509.Certificate, tmp_path: Path) -> None:
+    window = _open_cert_window(self_signed_cert, tmp_path)
+    panel = window._detail
+    assert [panel.tabText(i) for i in range(panel.count())] == [
+        "Riepilogo",
+        "Tutti i campi",
+        "Testo",
+    ]
+    labels = panel.tree.top_level_labels()
+    assert labels[0] == "Versione"
+    assert "Chiave pubblica del soggetto" in labels
+    assert panel.text.text().startswith("Versione: 3 (v3)\n")
+    assert "Modulo: " in panel.text.text()  # la vista testuale è l'appiattimento dell'albero
+
+
+def test_albero_filtro_e_copia(self_signed_cert: x509.Certificate, tmp_path: Path) -> None:
+    window = _open_cert_window(self_signed_cert, tmp_path)
+    tree = window._detail.tree
+    inner = tree._tree
+    top = {
+        inner.topLevelItem(i).text(0): inner.topLevelItem(i)
+        for i in range(inner.topLevelItemCount())
+    }
+
+    # il filtro nasconde i rami senza corrispondenze e mostra gli antenati di quelle trovate
+    tree._filter.setText("test cert")
+    assert top["Soggetto"].isHidden() is False
+    assert top["Versione"].isHidden() is True
+    tree._filter.setText("")
+    assert all(not item.isHidden() for item in top.values())
+
+    # copia del valore, di «campo: valore» e del ramo
+    clipboard = QApplication.clipboard()
+    subject = top["Soggetto"]
+    subject.setSelected(True)
+    tree.copy_values()
+    assert clipboard.text() == "CN=Test Cert"
+    tree.copy_lines()
+    assert clipboard.text() == "Soggetto: CN=Test Cert"
+    tree.copy_branch()
+    assert clipboard.text() == "Soggetto: CN=Test Cert\n  commonName (2.5.4.3): Test Cert"
+
+
+def test_vista_testuale_copia_tutto(self_signed_cert: x509.Certificate, tmp_path: Path) -> None:
+    window = _open_cert_window(self_signed_cert, tmp_path)
+    window._detail.text.copy_all()
+    copied = QApplication.clipboard().text()
+    assert copied == window._detail.text.text()
+    assert "Numero di serie: " in copied
+
+
+def test_csr_ha_albero_e_testo(rsa_key: rsa.RSAPrivateKey, tmp_path: Path) -> None:
+    from cryptography.x509.oid import NameOID
+
+    _app = QApplication.instance() or QApplication([])
+    csr = (
+        x509.CertificateSigningRequestBuilder()
+        .subject_name(x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "Richiedente")]))
+        .sign(rsa_key, hashes.SHA256())
+    )
+    path = tmp_path / "r.csr"
+    path.write_bytes(csr.public_bytes(serialization.Encoding.PEM))
+    window = MainWindow()
+    window.open_path(path)
+    labels = window._detail.tree.top_level_labels()
+    assert labels[:2] == ["Versione", "Soggetto"]
+    assert "Valore della firma" in labels
+    assert "Verifica con la chiave contenuta: valida" in window._detail.text.text()

@@ -7,22 +7,26 @@ from certool.core.models import (
     ChainLink,
     ChainReport,
     CsrInfo,
+    DetailNode,
     ExpiryInfo,
     ExpiryStatus,
     ExtensionInfo,
     KeyInfo,
     LinkStatus,
     NameAttribute,
+    flatten_nodes,
 )
 from certool.core.pkcs12 import Pkcs12Profile
 from certool.core.pkcs12_info import Pkcs12Protection
 
 __all__ = [
+    "flatten_nodes",
     "CertInfo",
     "ChainLink",
     "ChainReport",
     "ConvertFormat",
     "CsrInfo",
+    "DetailNode",
     "ExpiryInfo",
     "ExpiryStatus",
     "ExtensionInfo",

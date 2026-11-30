@@ -7,11 +7,13 @@ della prima (vedi `flatten_nodes`).
 from cryptography import x509
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import dsa, ec, ed448, ed25519, rsa
+from cryptography.hazmat.primitives.asymmetric.types import PublicKeyTypes
 
 from certool.core import der
 from certool.core.certificate import describe_key
+from certool.core.csr import describe_csr
 from certool.core.extensions import describe_extensions
-from certool.core.models import DetailNode
+from certool.core.models import DetailNode, ExtensionInfo
 from certool.core.oids import oid_text
 
 _UNIQUE_ID_ISSUER = 0x81  # [1] IMPLICIT BIT STRING nel TBSCertificate
@@ -36,8 +38,8 @@ def _int_hex(number: int) -> str:
     return hex_full(number.to_bytes(max(1, (number.bit_length() + 7) // 8), "big"))
 
 
-def _public_key_node(cert: x509.Certificate) -> DetailNode:
-    key = cert.public_key()
+def _public_key_node(key: PublicKeyTypes) -> DetailNode:
+
     info = describe_key(key)
     algorithm = {
         "RSA": "rsaEncryption (1.2.840.113549.1.1.1)",
@@ -114,8 +116,9 @@ def _unique_ids(cert: x509.Certificate) -> list[DetailNode]:
     return nodes
 
 
-def _extensions_node(cert: x509.Certificate) -> DetailNode | None:
-    extensions = describe_extensions(cert)
+def _extensions_node(
+    extensions: tuple[ExtensionInfo, ...], heading: str = "Estensioni"
+) -> DetailNode | None:
     if not extensions:
         return None
     nodes = []
@@ -125,7 +128,7 @@ def _extensions_node(cert: x509.Certificate) -> DetailNode | None:
             title += " [sconosciuta]"
         children = (DetailNode("OID", ext.oid), *ext.nodes)
         nodes.append(DetailNode(title, "", children))
-    return DetailNode(f"Estensioni ({len(nodes)})", "", tuple(nodes))
+    return DetailNode(f"{heading} ({len(nodes)})", "", tuple(nodes))
 
 
 def _fingerprints(cert: x509.Certificate) -> DetailNode:
@@ -160,12 +163,45 @@ def certificate_tree(cert: x509.Certificate) -> tuple[DetailNode, ...]:
             ),
         ),
         _name_node("Soggetto", cert.subject),
-        _public_key_node(cert),
+        _public_key_node(cert.public_key()),
         *_unique_ids(cert),
     ]
-    extensions = _extensions_node(cert)
+    extensions = _extensions_node(describe_extensions(cert))
     if extensions is not None:
         nodes.append(extensions)
     nodes.append(_signature_node(cert)[1])
     nodes.append(_fingerprints(cert))
+    return tuple(nodes)
+
+
+def csr_tree(csr: x509.CertificateSigningRequest) -> tuple[DetailNode, ...]:
+    """Tutti i campi di una CSR, come `certificate_tree` fa per i certificati."""
+    info = describe_csr(csr)
+    oid = csr.signature_algorithm_oid
+    hash_algorithm = csr.signature_hash_algorithm
+    algorithm_children = (DetailNode("Hash", hash_algorithm.name),) if hash_algorithm else ()
+    signature_state = "valida" if info.signature_valid else "NON valida"
+    nodes = [
+        DetailNode("Versione", "1 (v1)"),
+        _name_node("Soggetto", csr.subject),
+        _public_key_node(csr.public_key()),
+        DetailNode("Algoritmo di firma", oid_text(oid.dotted_string), algorithm_children),
+    ]
+    if info.other_attributes:
+        attributes = tuple(DetailNode(name, value) for name, value in info.other_attributes)
+        nodes.append(DetailNode(f"Attributi ({len(attributes)})", "", attributes))
+    extensions = _extensions_node(info.extensions, "Estensioni richieste")
+    if extensions is not None:
+        nodes.append(extensions)
+    nodes.append(
+        DetailNode(
+            "Valore della firma",
+            hex_full(csr.signature),
+            (
+                DetailNode("Lunghezza", f"{len(csr.signature) * 8} bit"),
+                DetailNode("Verifica con la chiave contenuta", signature_state),
+            ),
+        )
+    )
+    nodes.append(DetailNode("Impronta SHA-256 della richiesta", info.sha256))
     return tuple(nodes)

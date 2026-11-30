@@ -19,7 +19,7 @@ Decisioni: Python 3.12, venv + pip, PySide6-Essentials, PyInstaller `--onefile`.
 | 10b | CSR: generazione di chiave (RSA, EC) e CSR con soggetto, SAN, key usage ed EKU | fatta |
 | 10c | CSR: estensioni personalizzate (OID + valore), attributi della CSR, certificate policies | fatta |
 | 11 | Lettore completo: core (QCStatements, ETSI, policy, CRL, AIA, ASN.1 generico, albero dei campi) | fatta |
-| 12 | Lettore completo: UI (albero e testo) | |
+| 12 | Lettore completo: UI (albero e testo, filtro, copia dei valori) | fatta |
 | 13 | Rifinitura | |
 | 14 | Verifica dello stato di revoca via OCSP e CRL (unica funzione che usa la rete, solo su richiesta) | |
 

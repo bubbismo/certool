@@ -20,9 +20,10 @@ from certool.services.errors import CerToolError, Pkcs12PasswordError, Pkcs12Pas
 from certool.services.extraction import ExtractItem, available_items
 from certool.services.inspection import InspectionResult, inspect_file
 from certool.services.models import LinkStatus
-from certool.ui.cert_detail_view import CertDetailView, expiry_color
+from certool.ui.cert_detail_view import expiry_color
 from certool.ui.convert_flow import run_convert
 from certool.ui.csr_flow import run_generate
+from certool.ui.detail_panel import DetailPanel
 from certool.ui.extract_flow import run_extract
 from certool.ui.p12_create_flow import run_create
 from certool.ui.p12_flow import protection_text, run_rewrite
@@ -53,7 +54,7 @@ class MainWindow(QMainWindow):
         left_layout.addWidget(QLabel("<b>Certificati nel file</b>"))
         left_layout.addWidget(self._chain)
         left_layout.addWidget(self._summary)
-        self._detail = CertDetailView()
+        self._detail = DetailPanel()
         splitter = QSplitter()
         splitter.addWidget(left)
         splitter.addWidget(self._detail)
@@ -176,7 +177,7 @@ class MainWindow(QMainWindow):
             action.setEnabled(False)
         self._rewrite_action.setEnabled(False)
         self._stack.setCurrentIndex(1)
-        self._detail.show_csr(info)
+        self._detail.show_csr(info, inspection.details)
 
     def _show_result(self, result: InspectionResult) -> None:
         self._result = result
@@ -280,5 +281,8 @@ class MainWindow(QMainWindow):
             self._detail.clear()
             return
         self._detail.show_certificate(
-            self._result.certificates[row], self._result.expiry[row], self._chain_text(row)
+            self._result.certificates[row],
+            self._result.expiry[row],
+            self._chain_text(row),
+            self._result.details[row],
         )
