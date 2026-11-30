@@ -35,7 +35,7 @@ Decisioni: Python 3.12, venv + pip, PySide6-Essentials, PyInstaller `--onefile`.
 - Mai in automatico: parte solo con un comando dell'utente. Prima di contattare la rete l'app elenca gli URL che userà e chiede conferma.
 - URL ammessi: solo quelli del certificato (AIA per l'OCSP, punti di distribuzione per la CRL). Nessun URL inserito a mano.
 - Dati inviati: per l'OCSP la richiesta contiene l'identificativo del certificato (hash di emittente e numero di serie), mai chiavi o password. La CRL è un semplice download. Serve il certificato dell'emittente (dal file aperto).
-- CRL: data di emissione, prossimo aggiornamento, numero della CRL, stato del certificato con motivo e data di revoca, firma della CRL verificata con l'emittente. Avviso se la CRL è scaduta o sta per scadere.
+- CRL: data di emissione, prossimo aggiornamento, numero della CRL, stato del certificato con motivo e data di revoca, firma della CRL verificata con l'emittente. Avviso se la CRL è scaduta (nessun avviso per quelle in scadenza: è normale che i tempi di rinnovo siano stretti).
 - OCSP: stato (valido / revocato / sconosciuto), orario della risposta e sua validità, firma verificata (con l'emittente o con il certificato del risponditore delegato incluso nella risposta).
 
 **Architettura.**
@@ -45,7 +45,7 @@ Decisioni: Python 3.12, venv + pip, PySide6-Essentials, PyInstaller `--onefile`.
 - UI: comando esplicito per il certificato selezionato, finestra di conferma con gli URL, esito e avvisi.
 - Il test di architettura viene esteso: solo `infrastructure/network.py` può importare moduli di rete.
 
-**Test.** Con risposte simulate, senza rete reale: CRL e risposte OCSP generate dai test (valido, revocato con motivo, sconosciuto, scaduta, in scadenza, firma non valida, risponditore delegato), errori di rete e timeout simulati, certificato senza AIA o senza punti di distribuzione.
+**Test.** Con risposte simulate, senza rete reale: CRL e risposte OCSP generate dai test (valido, revocato con motivo, sconosciuto, scaduta, firma non valida, risponditore delegato), errori di rete e timeout simulati, certificato senza AIA o senza punti di distribuzione.
 
 **Criterio di fine.** Dall'app si avvia il controllo su un certificato, si vede l'elenco degli URL e si conferma; esito e avvisi sono corretti sui casi simulati, e nessuna richiesta di rete parte senza conferma.
 

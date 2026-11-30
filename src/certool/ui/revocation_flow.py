@@ -71,7 +71,7 @@ def crl_rows(outcome: CrlOutcome) -> list[tuple[str, str]]:
 
 
 def freshness_is_problem(freshness: Freshness) -> bool:
-    return freshness in (Freshness.EXPIRED, Freshness.EXPIRING)
+    return freshness is Freshness.EXPIRED
 
 
 class _Worker(QThread):

@@ -241,23 +241,20 @@ def test_crl_scaduta_ma_certificato_elencato_resta_revocato(
     assert any("SCADUTA" in w for w in check.warnings)
 
 
-@pytest.mark.parametrize(
-    ("hours_left", "expected"),
-    [
-        (48, Freshness.FRESH),
-        (24.5, Freshness.FRESH),
-        (24, Freshness.EXPIRING),
-        (1, Freshness.EXPIRING),
-    ],
-)
-def test_crl_in_scadenza(
-    ca_key: Any, ca: Any, leaf: Any, hours_left: float, expected: Freshness
+@pytest.mark.parametrize("hours_left", [48, 24, 1, 0.01])
+def test_crl_che_scade_a_breve_non_genera_avvisi(
+    ca_key: Any, ca: Any, leaf: Any, hours_left: float
 ) -> None:
+    """I tempi di rinnovo delle CRL sono stretti per natura: finché è valida, nessun avviso."""
     crl = _crl(ca_key, next_update=NOW + timedelta(hours=hours_left))
     check = evaluate_crl(crl, leaf, ca, NOW)
-    assert check.freshness is expected
-    assert check.status is RevocationStatus.GOOD  # in scadenza ma ancora valida
-    assert any("sta per scadere" in w for w in check.warnings) is (expected is Freshness.EXPIRING)
+    assert check.freshness is Freshness.FRESH
+    assert check.status is RevocationStatus.GOOD
+    assert check.warnings == ()
+
+
+def test_non_esiste_piu_lo_stato_in_scadenza() -> None:
+    assert {f.name for f in Freshness} == {"FRESH", "EXPIRED", "NO_NEXT_UPDATE"}
 
 
 class _WithoutNextUpdate:

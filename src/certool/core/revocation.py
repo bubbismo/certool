@@ -14,7 +14,6 @@ from cryptography.exceptions import UnsupportedAlgorithm
 from certool.core.errors import FormatNotRecognizedError
 from certool.core.extensions import REASON_NAMES
 
-EXPIRING_WITHIN = timedelta(hours=24)  # una CRL che scade entro 24 ore è «in scadenza»
 CLOCK_TOLERANCE = timedelta(minutes=5)  # tolleranza sull'orologio del PC
 MAX_URLS = 5
 SUPPORTED_SCHEMES = ("http", "https")
@@ -29,7 +28,6 @@ class RevocationStatus(Enum):
 
 class Freshness(Enum):
     FRESH = "fresh"
-    EXPIRING = "expiring"  # scade entro 24 ore
     EXPIRED = "expired"
     NO_NEXT_UPDATE = "no_next_update"  # la CRL non dichiara una data di scadenza
 
@@ -129,9 +127,7 @@ def _freshness(next_update: datetime | None, now: datetime) -> Freshness:
         return Freshness.NO_NEXT_UPDATE
     if now > next_update:
         return Freshness.EXPIRED
-    if next_update - now <= EXPIRING_WITHIN:
-        return Freshness.EXPIRING
-    return Freshness.FRESH
+    return Freshness.FRESH  # una CRL ancora valida non genera avvisi, anche se scade a breve
 
 
 def _entry(revoked: x509.RevokedCertificate) -> RevocationEntry:
@@ -189,8 +185,6 @@ def evaluate_crl(
         warnings.append("La data di emissione della CRL è nel futuro: controlla l'orologio del PC.")
     if freshness is Freshness.EXPIRED:
         warnings.append("La CRL è SCADUTA: il prossimo aggiornamento era previsto prima di adesso.")
-    elif freshness is Freshness.EXPIRING:
-        warnings.append("La CRL sta per scadere (entro 24 ore).")
     elif freshness is Freshness.NO_NEXT_UPDATE:
         warnings.append("La CRL non indica la data del prossimo aggiornamento.")
     if is_delta:

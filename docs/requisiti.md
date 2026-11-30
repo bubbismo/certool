@@ -92,7 +92,7 @@ Claude Code legge questo documento e prepara un piano di sviluppo, approvato da 
 - Contatta unicamente gli URL presenti nel certificato: AIA per l'OCSP, punti di distribuzione per la CRL. Servono il certificato e quello dell'emittente; non viene mai inviata alcuna chiave o password.
 - CRL: mostra data di emissione, prossimo aggiornamento, numero della CRL e se il certificato è revocato, con motivo e data. Verifica la firma della CRL.
 - OCSP: mostra stato (valido, revocato, sconosciuto), orario della risposta e sua validità, con verifica della firma.
-- Un avviso segnala le CRL scadute o in scadenza.
+- Un avviso segnala le CRL scadute. Non c'è avviso per quelle prossime alla scadenza: i tempi di rinnovo delle CRL sono stretti per natura.
 - Il codice di rete sta in un modulo separato del livello infrastruttura, con timeout, gestione degli errori e test con risposte simulate.
 
 ## Idee per dopo
