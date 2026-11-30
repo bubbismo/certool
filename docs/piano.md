@@ -30,7 +30,7 @@ Decisioni: Python 3.12, venv + pip, PySide6-Essentials, PyInstaller `--onefile`.
 | 16 | Confronto tra due certificati, differenze campo per campo (`core/diff.py`) | fatta |
 | 17 | CRL: lettura e analisi (schede come i certificati, ASN.1, ricerca per seriale, firma) | fatta |
 | 18 | Risposte OCSP da file (stesse schede) e salvataggio delle risposte dai controlli di revoca | fatta |
-| 19 | Marche temporali RFC 3161: lettura e verifica (introduce `asn1crypto`) | da fare |
+| 19 | Marche temporali RFC 3161: lettura e verifica (introduce `asn1crypto`) | fatta |
 | 20 | ~~Creazione di CRL~~ | eliminata (richiesta utente: le CRL si analizzano e verificano, non si creano) |
 | 21 | ~~Richieste di marca temporale~~ | eliminata (richiesta utente) |
 | 22 | Conformità ETSI: motore dei controlli + primo set (QCStatements, policy, key usage, SAN) | da fare, dopo il catalogo `docs/controlli-etsi.md` |

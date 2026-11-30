@@ -50,6 +50,13 @@ from certool.services.settings import (
     load_settings,
     save_settings,
 )
+from certool.services.timestamp import (
+    TimestampInspection,
+    check_timestamp_against_file,
+    inspect_timestamp_bytes,
+    inspect_timestamp_file,
+    recheck_with_certificates,
+)
 from certool.ui.cert_detail_view import expiry_color
 from certool.ui.compare_flow import run_compare
 from certool.ui.convert_flow import run_convert
@@ -73,6 +80,9 @@ FILE_FILTER = "Certificati e chiavi (*.p12 *.pfx *.pem *.crt *.cer *.der);;Tutti
 
 
 _NOT_VERIFIED = "Non verificata: usa Strumenti → «Verifica la firma con il certificato della CA...»"
+_IMPRINT_NOT_CHECKED = (
+    "Non confrontata: usa Strumenti → «Confronta la marca temporale con un file...»"
+)
 _OCSP_ROLE_TEXT = {
     ResponderRole.ISSUER: "la CA emittente",
     ResponderRole.DELEGATED: "un risponditore delegato dalla CA",
@@ -91,6 +101,8 @@ class MainWindow(QMainWindow):
         self._result: InspectionResult | None = None
         self._source: tuple[Path, str | None] | None = None  # file aperto e sua password
         self._single_view = False  # True con una CSR o una CRL aperta (un solo elemento)
+        self._ts: TimestampInspection | None = None  # marca temporale aperta
+        self._ts_imprint: tuple[str, str | None] = (_IMPRINT_NOT_CHECKED, None)
         self._ocsp: OcspInspection | None = None  # risposta OCSP aperta (file o scaricata)
         self._crl: CrlInspection | None = None  # CRL aperta (da file o scaricata)
         self._signature_state: tuple[str, str | None] = (_NOT_VERIFIED, None)
@@ -169,8 +181,13 @@ class MainWindow(QMainWindow):
         self._verify_signature_action = tools_menu.addAction(
             "Verifica la firma con il certificato della CA...", self._verify_signature
         )
+        self._compare_imprint_action = tools_menu.addAction(
+            "Confronta la marca temporale con un file...", self._compare_timestamp_file
+        )
+        self._compare_imprint_action.setToolTip("Disponibile quando è aperta una marca temporale")
+        self._compare_imprint_action.setEnabled(False)
         self._verify_signature_action.setToolTip(
-            "Disponibile quando è aperta una CRL o una risposta OCSP"
+            "Disponibile quando è aperta una CRL, una risposta OCSP o una marca temporale"
         )
         self._verify_signature_action.setEnabled(False)
         tools_menu.addAction("Confronta due certificati...", self._compare)
@@ -267,6 +284,9 @@ class MainWindow(QMainWindow):
         if detected.kind is ContentKind.OCSP_RESPONSE:
             self._open_ocsp(path)
             return
+        if detected.kind is ContentKind.TIMESTAMP:
+            self._open_timestamp(path)
+            return
         if detected.kind is not ContentKind.UNKNOWN and not is_viewable(detected):
             QMessageBox.information(
                 self, "Tipo di file riconosciuto", not_viewable_message(detected)
@@ -308,6 +328,14 @@ class MainWindow(QMainWindow):
             return
         self._show_crl(inspection)
 
+    def _open_timestamp(self, path: Path) -> None:
+        try:
+            inspection = inspect_timestamp_file(path)
+        except CerToolError as exc:
+            QMessageBox.warning(self, "Impossibile aprire il file", str(exc))
+            return
+        self._show_timestamp(inspection)
+
     def _open_ocsp(self, path: Path) -> None:
         try:
             inspection = inspect_ocsp_file(path)
@@ -315,6 +343,14 @@ class MainWindow(QMainWindow):
             QMessageBox.warning(self, "Impossibile aprire il file", str(exc))
             return
         self._show_ocsp(inspection)
+
+    def show_downloaded_timestamp(self, data: bytes, name: str) -> None:
+        try:
+            inspection = inspect_timestamp_bytes(data, name)
+        except CerToolError as exc:
+            QMessageBox.warning(self, "Impossibile leggere la marca temporale", str(exc))
+            return
+        self._show_timestamp(inspection)
 
     def show_downloaded(self, data: bytes, name: str) -> None:
         """Mostra una CRL o una risposta OCSP già in memoria (dal controllo di revoca)."""
@@ -351,6 +387,8 @@ class MainWindow(QMainWindow):
         self._source = None
         self._crl = inspection
         self._ocsp = None
+        self._ts = None
+        self._compare_imprint_action.setEnabled(False)
         self._signature_state = (_NOT_VERIFIED, None)
         self.setWindowTitle(f"CerTool - {inspection.file_name}")
         info = inspection.info
@@ -375,11 +413,79 @@ class MainWindow(QMainWindow):
             info, text, color, inspection.details, inspection.asn1, inspection.revoked
         )
 
+    def _show_timestamp(self, inspection: TimestampInspection) -> None:
+        self._result = None
+        self._source = None
+        self._crl = None
+        self._ocsp = None
+        self._ts = inspection
+        self._signature_state = (_NOT_VERIFIED, None)
+        self._ts_imprint = (_IMPRINT_NOT_CHECKED, None)
+        self.setWindowTitle(f"CerTool - {inspection.file_name}")
+        info = inspection.info
+        self._chain.clear()
+        self._list_title.setText("<b>Marca temporale nel file</b>")
+        label = info.gen_time.strftime("%d/%m/%Y %H:%M:%S UTC") if info.gen_time else "senza marca"
+        self._set_single_item(f"Marca: {label}")
+        lines = [
+            f"Formato: {inspection.source_format}",
+            "Risposta di marca temporale" if info.is_response else "Marca temporale (RFC 3161)",
+        ]
+        if info.status_text:
+            lines.append(f"Esito: {info.status_text}")
+        self._summary.setText("\n".join(lines))
+        self._refresh_extract_actions(None, csr=True)
+        self._rewrite_action.setEnabled(False)
+        self._set_revocation_enabled(False)
+        self._verify_signature_action.setEnabled(info.has_token)
+        self._compare_imprint_action.setEnabled(info.has_token)
+        self._stack.setCurrentIndex(1)
+        self._render_timestamp()
+
+    def _render_timestamp(self) -> None:
+        if self._ts is None:
+            return
+        text, color = self._ts_imprint
+        self._detail.show_timestamp(self._ts.info, text, color, self._ts.details, self._ts.asn1)
+
+    def _compare_timestamp_file(self) -> None:
+        inspection = self._ts
+        if inspection is None:
+            return
+        name, _ = QFileDialog.getOpenFileName(
+            self, "File a cui si riferisce la marca temporale", "", "Tutti i file (*.*)"
+        )
+        if not name:
+            return
+        try:
+            result = check_timestamp_against_file(inspection, Path(name))
+        except CerToolError as exc:
+            QMessageBox.warning(self, "Confronto non possibile", str(exc))
+            return
+        file_name = Path(name).name
+        if result.matches:
+            text = (
+                f"Corrisponde ✔: l'impronta {result.algorithm} di «{file_name}» è quella marcata."
+            )
+            color = "#1e8e3e"
+        else:
+            text = (
+                f"NON corrisponde ✘: l'impronta {result.algorithm} di «{file_name}» è diversa "
+                "da quella marcata (file diverso, o modificato dopo la marca).\n"
+                f"Nella marca: {result.expected}\nDel file: {result.actual}"
+            )
+            color = "#d93025"
+        self._ts_imprint = (text, color)
+        self._render_timestamp()
+        QMessageBox.information(self, "Confronto con il file", text)
+
     def _show_ocsp(self, inspection: OcspInspection) -> None:
         self._result = None
         self._source = None
         self._crl = None
         self._ocsp = inspection
+        self._ts = None
+        self._compare_imprint_action.setEnabled(False)
         self._signature_state = (_NOT_VERIFIED, None)
         self.setWindowTitle(f"CerTool - {inspection.file_name}")
         info = inspection.info
@@ -407,7 +513,9 @@ class MainWindow(QMainWindow):
         self._detail.show_ocsp(info, text, color, inspection.details, inspection.asn1)
 
     def _verify_signature(self) -> None:
-        if self._crl is not None:
+        if self._ts is not None:
+            self._verify_timestamp_certificates(self._ts)
+        elif self._crl is not None:
             self._verify_crl_signature(self._crl)
         elif self._ocsp is not None:
             self._verify_ocsp_signature(self._ocsp)
@@ -423,6 +531,27 @@ class MainWindow(QMainWindow):
         elif self._ocsp is not None:
             self._detail.update_ocsp_signature(self._ocsp.info, text, color)
         QMessageBox.information(self, title, text)
+
+    def _verify_timestamp_certificates(self, inspection: TimestampInspection) -> None:
+        path = self._ask_ca_file("Certificati della TSA e/o della CA che l'ha emesso")
+        if path is None:
+            return
+        try:
+            updated = recheck_with_certificates(inspection, path)
+        except CerToolError as exc:
+            QMessageBox.warning(self, "Verifica non possibile", str(exc))
+            return
+        self._ts = updated
+        self._render_timestamp()
+        failed = [c for c in updated.info.checks if c.result.value == "non riuscito"]
+        QMessageBox.information(
+            self,
+            "Controlli sulla marca temporale",
+            "Controlli rieseguiti con i certificati del file scelto."
+            + (
+                f" Non riusciti: {len(failed)}. Vedi il riepilogo." if failed else " Nessun errore."
+            ),
+        )
 
     def _verify_crl_signature(self, crl: CrlInspection) -> None:
         ca_path = self._ask_ca_file("Certificato della CA che ha emesso la CRL")
@@ -483,6 +612,8 @@ class MainWindow(QMainWindow):
     def _show_csr(self, inspection: CsrInspection) -> None:
         self._crl = None
         self._ocsp = None
+        self._ts = None
+        self._compare_imprint_action.setEnabled(False)
         self._verify_signature_action.setEnabled(False)
         self._result = None
         self._source = None
@@ -508,6 +639,8 @@ class MainWindow(QMainWindow):
     def _show_result(self, result: InspectionResult) -> None:
         self._crl = None
         self._ocsp = None
+        self._ts = None
+        self._compare_imprint_action.setEnabled(False)
         self._verify_signature_action.setEnabled(False)
         self._single_view = False
         self._result = result

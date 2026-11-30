@@ -20,6 +20,13 @@ from certool.core.extensions import describe_extension_list, describe_extensions
 from certool.core.models import DetailNode, ExtensionInfo
 from certool.core.ocsp_info import OcspSingle, describe_ocsp
 from certool.core.oids import oid_text
+from certool.core.timestamp import (
+    ParsedTimestamp,
+    TimestampInfo,
+    embedded_certificates,
+    signer_info,
+    tst_info,
+)
 
 _UNIQUE_ID_ISSUER = 0x81  # [1] IMPLICIT BIT STRING nel TBSCertificate
 _UNIQUE_ID_SUBJECT = 0x82  # [2] IMPLICIT BIT STRING
@@ -632,3 +639,234 @@ def ocsp_asn1(response: ocsp.OCSPResponse) -> tuple[DetailNode, ...]:
         else:
             named.append(extra)
     return (DetailNode(root.label, root.value, tuple(named)),)
+
+
+# --- marca temporale (RFC 3161) ---
+
+
+def _signed_attribute_node(attr: object) -> DetailNode:
+    name = attr["type"].native  # type: ignore[index]
+    value = attr["values"][0]  # type: ignore[index]
+    if name == "message_digest":
+        return DetailNode("message-digest", hex_full(bytes(value.native)))
+    if name == "content_type":
+        return DetailNode("content-type", str(value.native))
+    if name == "signing_time":
+        return DetailNode("signing-time", str(value.native))
+    if name in ("signing_certificate", "signing_certificate_v2"):
+        children = []
+        for index, ess in enumerate(value["certs"], start=1):
+            algorithm = ess["hash_algorithm"]["algorithm"].native if name.endswith("v2") else "sha1"
+            children.append(
+                DetailNode(
+                    f"Certificato {index}",
+                    "",
+                    (
+                        DetailNode("Algoritmo di hash", str(algorithm)),
+                        DetailNode("Impronta", hex_full(bytes(ess["cert_hash"].native))),
+                    ),
+                )
+            )
+        return DetailNode(name.replace("_", "-"), "", tuple(children))
+    return DetailNode(str(name), str(attr["values"].native)[:200])  # type: ignore[index]
+
+
+def _check_nodes(info: TimestampInfo) -> DetailNode | None:
+    if not info.checks:
+        return None
+    nodes = tuple(
+        DetailNode(c.name, c.result.value + (f" — {c.detail}" if c.detail else ""))
+        for c in info.checks
+    )
+    return DetailNode(f"Controlli ({len(nodes)})", "", nodes)
+
+
+def timestamp_tree(parsed: ParsedTimestamp, info: TimestampInfo) -> tuple[DetailNode, ...]:
+    """Tutti i campi di una marca temporale, come `certificate_tree` fa per i certificati."""
+    nodes: list[DetailNode] = []
+    if info.is_response:
+        children = [DetailNode("Codice", info.status or "")]
+        children += [DetailNode("Messaggio", m) for m in info.status_messages]
+        children += [DetailNode("Motivo del rifiuto", f) for f in info.fail_info]
+        nodes.append(DetailNode("Esito della richiesta", info.status_text or "", tuple(children)))
+    if parsed.token is None:
+        nodes.append(DetailNode("Impronta SHA-256 del file", info.sha256))
+        return tuple(nodes)
+    tst = tst_info(parsed.token)
+    nodes.append(DetailNode("Versione", info.version))
+    nodes.append(DetailNode("Policy della TSA", oid_text(info.policy)))
+    nodes.append(
+        DetailNode(
+            "Impronta del messaggio marcato",
+            "",
+            (
+                DetailNode("Algoritmo di hash", info.hash_algorithm),
+                DetailNode("Valore", info.imprint),
+            ),
+        )
+    )
+    nodes.append(DetailNode("Numero di serie", info.serial_hex))
+    if info.gen_time is not None:
+        nodes.append(DetailNode("Data e ora della marca (genTime)", _date(info.gen_time)))
+    if info.accuracy:
+        nodes.append(DetailNode("Precisione", info.accuracy))
+    nodes.append(DetailNode("Ordinamento garantito", "sì" if info.ordering else "no"))
+    if info.nonce is not None:
+        nodes.append(DetailNode("Nonce", info.nonce))
+    if info.tsa is not None:
+        nodes.append(DetailNode("Nome della TSA", info.tsa))
+    if tst["extensions"].native:
+        extensions = tuple(
+            DetailNode(oid_text(ext["extn_id"].dotted), "critica" if ext["critical"].native else "")
+            for ext in tst["extensions"]
+        )
+        nodes.append(DetailNode(f"Estensioni del TSTInfo ({len(extensions)})", "", extensions))
+    signer = signer_info(parsed.token)
+    attrs = (
+        tuple(_signed_attribute_node(a) for a in signer["signed_attrs"])
+        if (signer["signed_attrs"].native is not None)
+        else ()
+    )
+    signer_children = [
+        DetailNode("Certificato che ha firmato", info.signer or "non trovato nella marca"),
+        DetailNode("Algoritmo di hash", info.digest_algorithm),
+        DetailNode("Algoritmo di firma", info.signature_algorithm),
+    ]
+    if attrs:
+        signer_children.append(DetailNode(f"Attributi firmati ({len(attrs)})", "", attrs))
+    signature = bytes(signer["signature"].native)
+    signer_children.append(
+        DetailNode(
+            "Valore della firma",
+            hex_full(signature),
+            (DetailNode("Lunghezza", f"{len(signature) * 8} bit"),),
+        )
+    )
+    nodes.append(DetailNode("Firmatario", "", tuple(signer_children)))
+    checks = _check_nodes(info)
+    if checks is not None:
+        nodes.append(checks)
+    included = tuple(
+        DetailNode(f"Certificato {i}", cert.subject.rfc4514_string(), certificate_tree(cert))
+        for i, cert in enumerate(embedded_certificates(parsed.token), start=1)
+    )
+    if included:
+        nodes.append(DetailNode(f"Certificati inclusi ({len(included)})", "", included))
+    nodes.append(DetailNode("Impronta SHA-256 del file", info.sha256))
+    return tuple(nodes)
+
+
+def _tag(node: DetailNode) -> str:
+    return node.label.split(" ", 1)[0]
+
+
+def _name_signer_info(signer: DetailNode) -> DetailNode:
+    result = []
+    for index, kid in enumerate(signer.children):
+        tag = _tag(kid)
+        if index == 0:
+            result.append(_named(kid, "version"))
+        elif index == 1:
+            result.append(_named(kid, "sid"))
+        elif index == 2:
+            result.append(_named(kid, "digestAlgorithm"))
+        elif tag == "[0]":
+            result.append(_named(kid, "signedAttrs"))
+        elif tag == "[1]":
+            result.append(_named(kid, "unsignedAttrs"))
+        elif tag == "SEQUENCE":
+            result.append(_named(kid, "signatureAlgorithm"))
+        elif tag == "OCTET":
+            result.append(_named(kid, "signature"))
+        else:
+            result.append(kid)
+    return _named(signer, "signerInfo", tuple(result))
+
+
+def _name_tst_info(tst: DetailNode) -> DetailNode:
+    result = []
+    names = iter(["version", "policy", "messageImprint", "serialNumber", "genTime"])
+    for kid in tst.children:
+        tag = _tag(kid)
+        name = next(names, None)
+        if name is not None:
+            result.append(_named(kid, name))
+        elif tag == "SEQUENCE":
+            result.append(_named(kid, "accuracy"))
+        elif tag == "BOOLEAN":
+            result.append(_named(kid, "ordering"))
+        elif tag == "INTEGER":
+            result.append(_named(kid, "nonce"))
+        elif tag == "[0]":
+            result.append(_named(kid, "tsa"))
+        elif tag == "[1]":
+            result.append(_named(kid, "extensions"))
+        else:
+            result.append(kid)
+    return _named(tst, "TSTInfo", tuple(result))
+
+
+def _name_encap(encap: DetailNode) -> DetailNode:
+    result = []
+    for kid in encap.children:
+        if _tag(kid) == "OID":
+            result.append(_named(kid, "eContentType"))
+        elif _tag(kid) == "[0]":
+            octet = kid.children[0] if kid.children else None
+            if octet is not None and octet.children:
+                inner = _named(octet, "eContent", (_name_tst_info(octet.children[0]),))
+                result.append(_named(kid, "eContent", (inner,)))
+            else:
+                result.append(_named(kid, "eContent"))
+        else:
+            result.append(kid)
+    return _named(encap, "encapContentInfo", tuple(result))
+
+
+def _name_signed_data(signed: DetailNode) -> DetailNode:
+    result = []
+    for index, kid in enumerate(signed.children):
+        tag = _tag(kid)
+        if index == 0:
+            result.append(_named(kid, "version"))
+        elif index == 1:
+            result.append(_named(kid, "digestAlgorithms"))
+        elif index == 2:
+            result.append(_name_encap(kid))
+        elif tag == "[0]":
+            result.append(_named(kid, "certificates"))
+        elif tag == "[1]":
+            result.append(_named(kid, "crls"))
+        elif tag == "SET":
+            infos = tuple(_name_signer_info(s) for s in kid.children)
+            result.append(_named(kid, "signerInfos", infos))
+        else:
+            result.append(kid)
+    return _named(signed, "signedData", tuple(result))
+
+
+def _name_content_info(content_info: DetailNode) -> DetailNode:
+    result = []
+    for kid in content_info.children:
+        if _tag(kid) == "OID":
+            result.append(_named(kid, "contentType"))
+        elif _tag(kid) == "[0]" and kid.children:
+            result.append(_named(kid, "content", (_name_signed_data(kid.children[0]),)))
+        else:
+            result.append(kid)
+    return _named(content_info, "ContentInfo", tuple(result))
+
+
+def timestamp_asn1(parsed: ParsedTimestamp) -> tuple[DetailNode, ...]:
+    """L'intera marca (o risposta) in ASN.1, con posizioni, lunghezze e i nomi dei campi."""
+    nodes = dump_der(parsed.raw, full=True)
+    root = nodes[0]
+    if parsed.response is None:
+        return (_name_content_info(root),)
+    result = []
+    for index, kid in enumerate(root.children):
+        if index == 0:
+            result.append(_named(kid, "status"))
+        else:
+            result.append(_name_content_info(kid))
+    return (_named(root, "TimeStampResp", tuple(result)),)

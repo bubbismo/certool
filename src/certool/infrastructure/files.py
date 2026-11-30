@@ -40,3 +40,25 @@ def write_file(path: Path, data: bytes) -> None:
         raise FileAccessError(f"Impossibile scrivere «{path.name}»: {exc.strerror}.") from exc
     finally:
         temp.unlink(missing_ok=True)
+
+
+def hash_file(path: Path, algorithm: str) -> bytes:
+    """Impronta di un file di qualunque dimensione, letto a blocchi (senza il limite di read_file).
+
+    `algorithm` è un nome di hashlib (sha256, sha384, sha3_256...). Solleva ValueError se il
+    nome non è supportato.
+    """
+    import hashlib
+
+    digest = hashlib.new(algorithm)
+    try:
+        with path.open("rb") as stream:
+            while block := stream.read(1024 * 1024):
+                digest.update(block)
+    except FileNotFoundError as exc:
+        raise FileAccessError(f"Il file «{path.name}» non esiste.") from exc
+    except PermissionError as exc:
+        raise FileAccessError(f"Permesso negato sul file «{path.name}».") from exc
+    except OSError as exc:
+        raise FileAccessError(f"Impossibile leggere «{path.name}»: {exc.strerror}.") from exc
+    return digest.digest()

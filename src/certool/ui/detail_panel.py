@@ -10,6 +10,7 @@ from certool.services.models import (
     ExpiryInfo,
     OcspInfo,
     RevokedItem,
+    TimestampInfo,
 )
 from certool.ui.cert_detail_view import CertDetailView
 from certool.ui.revoked_view import RevokedView
@@ -91,6 +92,20 @@ class DetailPanel(QTabWidget):
         self.tree.set_nodes(nodes)
         self.asn1.set_nodes(asn1)
         self.text.set_nodes(nodes, "risposta-ocsp")
+
+    def show_timestamp(
+        self,
+        info: TimestampInfo,
+        imprint_text: str,
+        imprint_color: str | None,
+        nodes: tuple[DetailNode, ...],
+        asn1: tuple[DetailNode, ...],
+    ) -> None:
+        self._show_revoked_tab(False)
+        self.summary.show_timestamp(info, imprint_text, imprint_color)
+        self.tree.set_nodes(nodes)
+        self.asn1.set_nodes(asn1)
+        self.text.set_nodes(nodes, "marca-temporale")
 
     def update_ocsp_signature(self, info: OcspInfo, text: str, color: str | None) -> None:
         """Aggiorna solo la riga della firma nel riepilogo (dopo la verifica con la CA)."""

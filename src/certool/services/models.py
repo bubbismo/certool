@@ -25,6 +25,7 @@ from certool.core.ocsp_verify import OcspSignatureResult
 from certool.core.pkcs12 import Pkcs12Profile
 from certool.core.pkcs12_info import Pkcs12Protection
 from certool.core.revocation import Freshness, RevocationStatus
+from certool.core.timestamp import TimestampInfo
 
 __all__ = [
     "filter_differences",
@@ -59,5 +60,6 @@ __all__ = [
     "Pkcs12Protection",
     "ResponderRole",
     "RevokedItem",
+    "TimestampInfo",
     "RevocationStatus",
 ]

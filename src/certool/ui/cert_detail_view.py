@@ -14,6 +14,7 @@ from certool.services.models import (
     KeyInfo,
     NameAttribute,
     OcspInfo,
+    TimestampInfo,
 )
 
 
@@ -202,6 +203,65 @@ class CertDetailView(QScrollArea):
             bold=bool(signature_color),
         )
         self._add_extensions(info.extensions, "Estensioni")
+
+    def show_timestamp(
+        self, info: TimestampInfo, imprint_text: str, imprint_color: str | None
+    ) -> None:
+        self.clear()
+        if info.is_response:
+            granted = info.status in ("granted", "granted_with_mods")
+            self.add_row(
+                "Esito della richiesta",
+                (info.status_text or "")[:1].upper() + (info.status_text or "")[1:],
+                color="#1e8e3e" if granted else "#d93025",
+                bold=True,
+            )
+            for message in info.status_messages:
+                self.add_row("Messaggio della TSA", message)
+            if info.fail_info:
+                self.add_row("Motivo del rifiuto", ", ".join(info.fail_info))
+        if not info.has_token:
+            self.add_row("Nota", "La risposta non contiene una marca temporale.")
+            self.add_row("Impronta SHA-256 del file", info.sha256)
+            self._add_checks(info)
+            return
+        if info.gen_time is not None:
+            self.add_row("Data e ora della marca", _fmt_date(info.gen_time), bold=True)
+        if info.accuracy:
+            self.add_row("Precisione", info.accuracy)
+        rows = [
+            ("Nome della TSA", info.tsa or "non indicato"),
+            ("Certificato della TSA", info.signer or "non trovato nella marca"),
+            ("Policy della TSA", info.policy),
+            ("Numero di serie", info.serial_hex),
+            ("Impronta marcata", f"{info.hash_algorithm}: {info.imprint}"),
+            ("Algoritmo di firma", f"{info.signature_algorithm} con {info.digest_algorithm}"),
+        ]
+        for label, value in rows:
+            self.add_row(label, value)
+        if info.nonce:
+            self.add_row("Nonce", info.nonce)
+        self.add_row("Impronta SHA-256 del file", info.sha256)
+        self._add_checks(info)
+        self.add_section("Confronto con un file")
+        self.add_row(
+            "Impronta del file", imprint_text, color=imprint_color, bold=bool(imprint_color)
+        )
+
+    def _add_checks(self, info: TimestampInfo) -> None:
+        if not info.checks:
+            return
+        self.add_section("Controlli")
+        marks = {
+            "ok": ("✔", "#1e8e3e"),
+            "non riuscito": ("✘", "#d93025"),
+            "avviso": ("⚠", "#e37400"),
+            "non eseguito": ("○", None),
+        }
+        for check in info.checks:
+            mark, color = marks[check.result.value]
+            text = f"{mark} {check.detail}" if check.detail else mark
+            self.add_row(check.name, text, color=color, bold=color is not None)
 
     def _add_extensions(self, extensions: tuple[ExtensionInfo, ...], heading: str) -> None:
         if extensions:

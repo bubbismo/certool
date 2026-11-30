@@ -14,6 +14,7 @@ VIEWABLE_KINDS = frozenset(
         ContentKind.CSR,
         ContentKind.CRL,
         ContentKind.OCSP_RESPONSE,
+        ContentKind.TIMESTAMP,
     }
 )
 

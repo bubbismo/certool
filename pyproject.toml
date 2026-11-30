@@ -10,6 +10,7 @@ requires-python = ">=3.12"
 dependencies = [
     "cryptography==50.0.2",
     "PySide6-Essentials==6.12.0",
+    "asn1crypto==1.5.1",
 ]
 
 [tool.setuptools.dynamic]
@@ -38,3 +39,7 @@ packages = ["certool"]
 [[tool.mypy.overrides]]
 module = ["PySide6.*", "shiboken6.*"]
 follow_untyped_imports = true
+
+[[tool.mypy.overrides]]
+module = ["asn1crypto.*"]
+ignore_missing_imports = true

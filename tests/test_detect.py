@@ -270,9 +270,10 @@ def test_tipi_visualizzabili_e_messaggi(objects: dict[ContentKind, bytes]) -> No
     assert is_viewable(detect_format(objects[ContentKind.CSR]))
     assert is_viewable(detect_format(objects[ContentKind.CRL]))
     assert is_viewable(detect_format(objects[ContentKind.OCSP_RESPONSE]))
-    stamp = detect_format(objects[ContentKind.TIMESTAMP])
-    assert not is_viewable(stamp)
-    assert "marca temporale" in not_viewable_message(stamp)
+    assert is_viewable(detect_format(objects[ContentKind.TIMESTAMP]))
+    signed = detect_format(objects[ContentKind.SIGNED_DATA])
+    assert not is_viewable(signed)
+    assert "firmato" in not_viewable_message(signed)
     key = detect_format(objects[ContentKind.PRIVATE_KEY])
     assert "Converti" in not_viewable_message(key)
     assert "DER" in detect_format(objects[ContentKind.CRL]).description
