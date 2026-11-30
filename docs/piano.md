@@ -26,7 +26,7 @@ Decisioni: Python 3.12, venv + pip, PySide6-Essentials, PyInstaller `--onefile`.
 | 14a | Revoca: modulo di rete, verifica via CRL, conferma dell'utente, test di architettura sulla rete | fatta |
 | 14a-bis | Miglioria richiesta: se manca l'emittente, chiedere il file della CA con il browser dei file | fatta |
 | 14b | Revoca: verifica via OCSP (richiesta, risposta, firma, validità) | fatta |
-| 15 | Rilevamento automatico del formato e instradamento alla vista giusta (`core/detect.py`, `services/opening.py`) | da fare |
+| 15 | Rilevamento automatico del formato e instradamento alla vista giusta (`core/detect.py`, `services/opening.py`) | fatta |
 | 16 | Confronto tra due certificati, differenze campo per campo (`core/diff.py`) | da fare |
 | 17 | CRL: lettura e analisi (schede come i certificati, ASN.1, ricerca per seriale, firma) | da fare |
 | 18 | Risposte OCSP da file (stesse schede) e salvataggio delle risposte dai controlli di revoca | da fare |

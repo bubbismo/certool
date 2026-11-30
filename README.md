@@ -12,7 +12,7 @@ Documenti: [requisiti](docs/requisiti.md) · [piano di sviluppo](docs/piano.md).
 
 | Area | Funzioni |
 |---|---|
-| **Aprire** | P12/PFX (anche vecchi, con RC2 e 3DES), PEM, DER, CRT, CER, Base64, CSR. Si può trascinare il file sulla finestra. |
+| **Aprire** | P12/PFX (anche vecchi, con RC2 e 3DES), PEM, DER, CRT, CER, Base64, CSR. Si può trascinare il file sulla finestra. Il formato si riconosce dal contenuto, non dall'estensione (PEM, DER, Base64, P12); i file riconosciuti ma non ancora visualizzabili (CRL, OCSP, marche temporali, file firmati, PDF, XML, chiavi) vengono indicati con un messaggio. |
 | **Ispezionare** | Soggetto, emittente, seriale, validità, algoritmo di firma, chiave, impronte SHA-1 e SHA-256, catena. Schede "Tutti i campi" (albero con filtro e copia dei valori), "Testo" e "ASN.1" (struttura completa con posizioni e lunghezze, come `openssl asn1parse`, con i nomi dei campi X.509). |
 | **Estensioni** | Key usage, EKU, SAN, basic constraints, SKI/AKI, policy, CRL, AIA, QCStatements (ETSI/eIDAS, PSD2), name constraints e altre. Le sconosciute si mostrano decodificate in modo generico, con il DER in esadecimale. |
 | **Verificare** | Giorni alla scadenza con colori (soglia configurabile), accoppiamento chiave/certificato, firme lungo la catena. |

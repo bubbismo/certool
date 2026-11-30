@@ -9,6 +9,7 @@ from cryptography import x509
 
 from certool.core.certificate import describe_certificate, describe_key, load_certificates
 from certool.core.details import certificate_asn1, certificate_tree
+from certool.core.detect import detect_format
 from certool.core.models import CertInfo, ChainReport, DetailNode, ExpiryInfo, KeyInfo
 from certool.core.pkcs12 import load_pkcs12, looks_like_pkcs12
 from certool.core.pkcs12_info import Pkcs12Protection, analyze_protection
@@ -31,7 +32,7 @@ class InspectionResult:
     """
 
     file_name: str
-    source_format: str  # "PEM", "DER" o "P12"
+    source_format: str  # "PEM", "DER", "Base64" o "P12"
     certificates: tuple[CertInfo, ...]  # nell'ordine del file; per i P12 prima il principale
     expiry: tuple[ExpiryInfo, ...]
     chain: ChainReport
@@ -85,7 +86,8 @@ def inspect_bytes(
             protection=analyze_protection(data),
         )
     certs = load_certificates(data)
-    source_format = "PEM" if b"-----BEGIN" in data else "DER"
+    encoding = detect_format(data).encoding
+    source_format = encoding.value if encoding is not None else "DER"
     return _build(file_name, source_format, certs, now, warning_days)
 
 

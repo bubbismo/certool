@@ -1,6 +1,7 @@
 """Modelli dati esposti all'interfaccia (ri-esportati dal core)."""
 
 from certool.core.conversion import ConvertFormat
+from certool.core.detect import ContentKind, DetectedFormat, Encoding
 from certool.core.export import OutputFormat
 from certool.core.models import (
     CertInfo,
@@ -27,8 +28,11 @@ __all__ = [
     "ChainLink",
     "ChainReport",
     "ConvertFormat",
+    "ContentKind",
     "CsrInfo",
+    "DetectedFormat",
     "DetailNode",
+    "Encoding",
     "ExpiryInfo",
     "ExpiryStatus",
     "ExtensionInfo",

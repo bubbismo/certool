@@ -18,11 +18,12 @@ from PySide6.QtWidgets import (
 )
 
 from certool import __version__
-from certool.services.csr import CsrInspection, inspect_csr_file, is_csr_file
+from certool.services.csr import CsrInspection, inspect_csr_file
 from certool.services.errors import CerToolError, Pkcs12PasswordError, Pkcs12PasswordRequiredError
 from certool.services.extraction import ExtractItem, unavailable_reason
 from certool.services.inspection import InspectionResult, inspect_file
-from certool.services.models import LinkStatus
+from certool.services.models import ContentKind, LinkStatus
+from certool.services.opening import detect_file, is_viewable, not_viewable_message
 from certool.services.revocation import RevocationMethod
 from certool.services.settings import (
     MAX_WARNING_DAYS,
@@ -204,12 +205,27 @@ class MainWindow(QMainWindow):
 
     def dropEvent(self, event: QDropEvent) -> None:  # noqa: N802
         urls = event.mimeData().urls()
-        if urls:
+        if urls and urls[0].isLocalFile():
             self.open_path(Path(urls[0].toLocalFile()))
 
     def open_path(self, path: Path) -> None:
-        if is_csr_file(path):
+        if not path.is_file():
+            QMessageBox.warning(
+                self, "Impossibile aprire il file", "Trascina un file, non una cartella."
+            )
+            return
+        try:
+            detected = detect_file(path)
+        except CerToolError as exc:
+            QMessageBox.warning(self, "Impossibile aprire il file", str(exc))
+            return
+        if detected.kind is ContentKind.CSR:
             self._open_csr(path)
+            return
+        if detected.kind is not ContentKind.UNKNOWN and not is_viewable(detected):
+            QMessageBox.information(
+                self, "Tipo di file riconosciuto", not_viewable_message(detected)
+            )
             return
         password: str | None = None
         error: str | None = None
