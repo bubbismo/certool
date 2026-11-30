@@ -18,6 +18,7 @@ from certool.core.models import (
 )
 from certool.core.pkcs12 import Pkcs12Profile
 from certool.core.pkcs12_info import Pkcs12Protection
+from certool.core.revocation import Freshness, RevocationStatus
 
 __all__ = [
     "flatten_nodes",
@@ -30,10 +31,12 @@ __all__ = [
     "ExpiryInfo",
     "ExpiryStatus",
     "ExtensionInfo",
+    "Freshness",
     "KeyInfo",
     "LinkStatus",
     "NameAttribute",
     "OutputFormat",
     "Pkcs12Profile",
     "Pkcs12Protection",
+    "RevocationStatus",
 ]

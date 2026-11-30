@@ -4,7 +4,7 @@ App desktop per Windows che gestisce certificati e chiavi **in locale**, al post
 
 - Un solo eseguibile da lanciare con doppio clic: nessuna installazione, nessun permesso di amministratore.
 - Python, PySide6 (interfaccia, tema chiaro e scuro) e `cryptography` usata direttamente, senza chiamare OpenSSL.
-- Nessuna telemetria e nessuna connessione di rete. Chiavi, certificati e password non lasciano mai il computer.
+- Nessuna telemetria. Chiavi, certificati e password non lasciano mai il computer. L'app non usa la rete, con una sola eccezione: la verifica dello stato di revoca, solo su richiesta e con conferma (vedi "Sicurezza e privacy").
 
 Documenti: [requisiti](docs/requisiti.md) · [piano di sviluppo](docs/piano.md).
 
@@ -16,6 +16,7 @@ Documenti: [requisiti](docs/requisiti.md) · [piano di sviluppo](docs/piano.md).
 | **Ispezionare** | Soggetto, emittente, seriale, validità, algoritmo di firma, chiave, impronte SHA-1 e SHA-256, catena. Schede "Tutti i campi" (albero con filtro e copia dei valori), "Testo" e "ASN.1" (struttura completa con posizioni e lunghezze, come `openssl asn1parse`, con i nomi dei campi X.509). |
 | **Estensioni** | Key usage, EKU, SAN, basic constraints, SKI/AKI, policy, CRL, AIA, QCStatements (ETSI/eIDAS, PSD2), name constraints e altre. Le sconosciute si mostrano decodificate in modo generico, con il DER in esadecimale. |
 | **Verificare** | Giorni alla scadenza con colori (soglia configurabile), accoppiamento chiave/certificato, firme lungo la catena. |
+| **Revoca (CRL)** | Su richiesta e con conferma, scarica la CRL dagli URL scritti nel certificato e mostra se è revocato (motivo e data), emissione, prossimo aggiornamento, numero della CRL, firma verificata e avvisi per CRL scadute o in scadenza. Menu Strumenti → "Verifica stato di revoca (CRL)...". La verifica OCSP è la prossima fetta. |
 | **Estrarre** | Certificato, chiave pubblica, chiave privata (cifrata o no, su richiesta) e catena CA, in PEM o DER. |
 | **Convertire** | PEM, DER e Base64 per certificati, chiavi e CSR. Le chiavi cifrate restano cifrate. |
 | **P12** | Cambio password, ricifratura con algoritmi moderni, creazione da chiave, certificato e catena. |
@@ -69,12 +70,13 @@ Le dipendenze vanno in una sola direzione: interfaccia → servizi → core. Un 
 ## Sicurezza e privacy
 
 - Tutto avviene in locale. Nessuna chiave, certificato o password passa da servizi online o dalla rete.
+- **Unica eccezione di rete: la verifica di revoca.** Parte solo se la chiedi (menu Strumenti), mostra prima l'elenco degli URL che verranno contattati e aspetta la tua conferma (il pulsante predefinito è «Annulla»). Contatta solo gli URL scritti nel certificato (punti di distribuzione della CRL), con una semplice richiesta web: non invia né chiavi, né password, né dati del certificato. Il server della CA vede il tuo indirizzo IP e l'indirizzo richiesto. Il codice di rete sta in un solo modulo (`infrastructure/network.py`), con timeout (10 s per operazione, 30 s in totale), limite di 10 MB, solo http/https, niente credenziali negli URL e al massimo 3 reindirizzamenti; un test impedisce a qualsiasi altro modulo di usare la rete. Gli URL non finiscono nei log.
 - Le password non finiscono mai nei log, né in file temporanei, né in argomenti di comandi.
 - Le chiavi private non si salvano se non su richiesta esplicita; quando si salvano si propone di cifrarle.
 - I file prodotti vengono scritti in modo atomico (prima un file temporaneo, poi la sostituzione) e un P12 appena creato viene riaperto e confrontato con i dati di partenza prima di essere scritto.
 - **Limite noto:** Python non permette di cancellare con certezza dalla memoria password e chiavi dopo l'uso. L'app tiene la password di un P12 solo finché il file è aperto e riapre il file per ogni estrazione, così la chiave esiste in memoria solo durante l'operazione.
 - **Limite noto:** il controllo di integrità (MAC) dei P12 prodotti usa 2048 iterazioni, valore fissato dalla libreria. Scegliere password lunghe e casuali.
-- La verifica dello stato di revoca (OCSP e CRL) è prevista come ultima fetta del piano e sarà l'unica funzione che usa la rete: solo su richiesta esplicita dell'utente e solo verso gli URL scritti nel certificato.
+- La verifica OCSP (fetta 14b) seguirà le stesse regole.
 
 ## Log e impostazioni
 

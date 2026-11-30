@@ -39,6 +39,7 @@ from certool.ui.extract_flow import run_extract
 from certool.ui.p12_create_flow import run_create
 from certool.ui.p12_flow import protection_text, run_rewrite
 from certool.ui.password_dialog import ask_password
+from certool.ui.revocation_flow import run_revocation_check
 from certool.ui.theme import apply_theme
 
 _EXTRACT_HINTS = {
@@ -115,6 +116,13 @@ class MainWindow(QMainWindow):
             "P12: cambia password o ricifra...", self._rewrite
         )
         self._rewrite_action.setEnabled(False)
+        self._revocation_action = tools_menu.addAction(
+            "Verifica stato di revoca (CRL)...", self._check_revocation
+        )
+        self._revocation_action.setEnabled(False)
+        self._revocation_action.setToolTip(
+            "Contatta la rete, solo dopo la tua conferma, per scaricare la CRL del certificato"
+        )
         tools_menu.addAction("Genera chiave privata e CSR...", self._generate_csr)
         tools_menu.addAction("Crea P12 da chiave e certificato...", self._create_p12)
         file_menu.addSeparator()
@@ -240,6 +248,7 @@ class MainWindow(QMainWindow):
         self._summary.setText("\n".join(lines))
         self._refresh_extract_actions(None, csr=True)
         self._rewrite_action.setEnabled(False)
+        self._revocation_action.setEnabled(False)
         self._stack.setCurrentIndex(1)
         self._detail.show_csr(info, inspection.details, inspection.asn1)
 
@@ -277,6 +286,7 @@ class MainWindow(QMainWindow):
         self._summary.setText("\n".join(parts))
         self._refresh_extract_actions(result)
         self._rewrite_action.setEnabled(result.source_format == "P12")
+        self._revocation_action.setEnabled(True)
         self._stack.setCurrentIndex(1)
         self._chain.setCurrentRow(0)
 
@@ -290,6 +300,12 @@ class MainWindow(QMainWindow):
             )
             action.setEnabled(reason is None)
             action.setToolTip(reason or _EXTRACT_HINTS[item])
+
+    def _check_revocation(self) -> None:
+        if self._result is None or self._source is None:
+            return
+        path, password = self._source
+        run_revocation_check(self, path, password, max(self._chain.currentRow(), 0))
 
     def _convert(self) -> None:
         run_convert(self)

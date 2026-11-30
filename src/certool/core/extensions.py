@@ -89,7 +89,7 @@ _DECODERS: dict[type, Callable[..., list[str]]] = {
 
 # --- estensioni ad albero ---
 
-_REASON_NAMES = {
+REASON_NAMES = {
     "unspecified": "non specificato",
     "key_compromise": "compromissione della chiave",
     "ca_compromise": "compromissione della CA",
@@ -142,7 +142,7 @@ def _distribution_points(ext: x509.CRLDistributionPoints | x509.FreshestCRL) -> 
         if point.relative_name is not None:
             children.append(DetailNode("Nome relativo", point.relative_name.rfc4514_string()))
         if point.reasons:
-            reasons = ", ".join(sorted(_REASON_NAMES.get(r.name, r.name) for r in point.reasons))
+            reasons = ", ".join(sorted(REASON_NAMES.get(r.name, r.name) for r in point.reasons))
             children.append(DetailNode("Motivi coperti", reasons))
         if point.crl_issuer:
             children.append(_general_names("Emittente della CRL", point.crl_issuer))
