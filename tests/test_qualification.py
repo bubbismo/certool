@@ -306,3 +306,15 @@ def test_confronto_chiavi_non_interpreta_la_chiave(ca: Ca, monkeypatch: pytest.M
             raise ValueError("Could not deserialize key data")
 
     assert core_tl._spki(Unreadable()) == expected  # type: ignore[arg-type]
+
+
+def test_certificato_delle_liste_con_nome_malformato_si_scarta(ca: Ca) -> None:
+    """Regressione: «error parsing asn1 value ... location subject» bloccava il rapporto."""
+    from certool.core.trustlist import load_service_certificate
+
+    good = make_leaf(ca).public_bytes(DER)
+    assert load_service_certificate(good) is not None
+    assert b"Mario Rossi" in good
+    broken = good.replace(b"Mario Rossi", b"Mario\xff\xfe\xfdssi")
+    assert load_service_certificate(broken) is None
+    assert load_service_certificate(b"non e un certificato") is None

@@ -485,14 +485,26 @@ def _norm(name: str) -> str:
     return " ".join(name.replace(",", " ").replace("=", " ").casefold().split())
 
 
+def load_service_certificate(raw: bytes) -> x509.Certificate | None:
+    """Un certificato di una lista, o None se non è utilizzabile.
+
+    Le liste reali contengono a volte certificati che la libreria carica ma poi si rompono alla
+    lettura di un campo (nome malformato, estensioni duplicate): li si scarta in blocco invece
+    di fermare l'intera operazione.
+    """
+    try:
+        cert = x509.load_der_x509_certificate(raw)
+        cert.subject.rfc4514_string()
+        cert.issuer.rfc4514_string()
+        cert.serial_number  # noqa: B018 - forza la lettura del campo
+        _ = cert.not_valid_before_utc, cert.not_valid_after_utc
+    except ValueError:
+        return None
+    return cert
+
+
 def _service_certs(service: Service) -> list[x509.Certificate]:
-    certs = []
-    for raw in service.identity.certificates:
-        try:
-            certs.append(x509.load_der_x509_certificate(raw))
-        except ValueError:
-            continue
-    return certs
+    return [c for raw in service.identity.certificates if (c := load_service_certificate(raw))]
 
 
 def _match_service(

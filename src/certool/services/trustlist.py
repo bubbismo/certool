@@ -19,6 +19,7 @@ from certool.core.trustlist import (
     TrustList,
     Verdict,
     find_issuer,
+    load_service_certificate,
     parse_trust_list,
 )
 from certool.infrastructure import trustlist_store
@@ -166,10 +167,8 @@ def service_certificates(at: datetime | None = None) -> tuple[x509.Certificate, 
                 if not service.is_qualified_ca or period is None or not period.active:
                     continue
                 for der in service.identity.certificates:
-                    try:
-                        found.setdefault(der, x509.load_der_x509_certificate(der))
-                    except ValueError:
-                        continue
+                    if der not in found and (cert := load_service_certificate(der)) is not None:
+                        found[der] = cert
     return tuple(found.values())
 
 
