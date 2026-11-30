@@ -6,6 +6,7 @@ from datetime import datetime
 from pathlib import Path
 
 from cryptography import x509
+from cryptography.hazmat.primitives import serialization
 
 from certool.core.certificate import describe_certificate, describe_key, load_certificates
 from certool.core.details import certificate_asn1, certificate_tree
@@ -45,6 +46,8 @@ class InspectionResult:
     details: tuple[tuple[DetailNode, ...], ...] = ()
     # struttura ASN.1 completa, uno per certificato (stesso ordine di `certificates`)
     asn1: tuple[tuple[DetailNode, ...], ...] = ()
+    # i certificati in DER (dati pubblici), per la verifica di conformità (stesso ordine)
+    cert_der: tuple[bytes, ...] = ()
 
 
 def inspect_file(
@@ -109,5 +112,6 @@ def _build(
         chain=verify_chain(certs),
         details=tuple(certificate_tree(c) for c in certs),
         asn1=tuple(certificate_asn1(c) for c in certs),
+        cert_der=tuple(c.public_bytes(serialization.Encoding.DER) for c in certs),
         **extra,  # type: ignore[arg-type]
     )

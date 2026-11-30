@@ -18,6 +18,11 @@ from PySide6.QtWidgets import (
 )
 
 from certool import __version__
+from certool.services.conformity import (
+    ConformityReport,
+    config_from_settings,
+    evaluate_certificate,
+)
 from certool.services.crl import (
     CrlInspection,
     inspect_crl_bytes,
@@ -59,6 +64,7 @@ from certool.services.timestamp import (
 )
 from certool.ui.cert_detail_view import expiry_color
 from certool.ui.compare_flow import run_compare
+from certool.ui.conformity_options import ConformityOptionsDialog
 from certool.ui.convert_flow import run_convert
 from certool.ui.csr_flow import run_generate
 from certool.ui.detail_panel import DetailPanel
@@ -191,6 +197,7 @@ class MainWindow(QMainWindow):
         )
         self._verify_signature_action.setEnabled(False)
         tools_menu.addAction("Confronta due certificati...", self._compare)
+        tools_menu.addAction("Opzioni di conformità ETSI...", self._conformity_options)
         tools_menu.addAction("Genera chiave privata e CSR...", self._generate_csr)
         tools_menu.addAction("Crea P12 da chiave e certificato...", self._create_p12)
         file_menu.addSeparator()
@@ -217,6 +224,25 @@ class MainWindow(QMainWindow):
         save_settings(
             settings
         )  # se non è possibile salvare, l'impostazione vale solo per la sessione
+
+    def _conformity_report(self, row: int) -> ConformityReport | None:
+        """Il rapporto di conformità del certificato `row`, o None se non si può calcolare."""
+        if self._result is None or row >= len(self._result.cert_der):
+            return None
+        try:
+            return evaluate_certificate(
+                self._result.cert_der[row], config_from_settings(self._settings)
+            )
+        except ValueError:  # certificato non rileggibile: la scheda resta nascosta
+            return None
+
+    def _conformity_options(self) -> None:
+        dialog = ConformityOptionsDialog(self, self._settings)
+        if dialog.exec() != dialog.DialogCode.Accepted:
+            return
+        self._save_settings(dialog.result_settings())
+        if self._result is not None and not self._single_view:
+            self._show_selected(max(self._chain.currentRow(), 0))
 
     def _set_warning_days(self) -> None:
         days, accepted = QInputDialog.getInt(
@@ -798,4 +824,5 @@ class MainWindow(QMainWindow):
             self._chain_text(row),
             self._result.details[row],
             self._result.asn1[row],
+            self._conformity_report(row),
         )

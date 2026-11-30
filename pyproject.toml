@@ -31,6 +31,10 @@ src = ["src", "tests"]
 [tool.ruff.lint]
 select = ["E", "F", "I", "UP", "B", "SIM"]
 
+[tool.ruff.lint.per-file-ignores]
+# messaggi di conformità in italiano: frasi complete, non spezzate
+"src/certool/core/conformity/*.py" = ["E501"]
+
 [tool.mypy]
 strict = true
 mypy_path = "src"

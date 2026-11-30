@@ -172,7 +172,13 @@ def test_pannello_ha_quattro_viste_per_un_certificato(
     window = _open_cert_window(self_signed_cert, tmp_path)
     panel = window._detail
     visible = [panel.tabText(i) for i in range(panel.count()) if panel.isTabVisible(i)]
-    assert visible == ["Riepilogo", "Tutti i campi", "Testo", "ASN.1"]  # «Revocati» è per le CRL
+    assert visible == [
+        "Riepilogo",
+        "Tutti i campi",
+        "Testo",
+        "ASN.1",
+        "Conformità",
+    ]  # «Revocati»: CRL
     labels = panel.tree.top_level_labels()
     assert labels[0] == "Versione"
     assert "Chiave pubblica del soggetto" in labels

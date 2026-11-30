@@ -2,6 +2,7 @@
 
 from PySide6.QtWidgets import QTabWidget
 
+from certool.services.conformity import ConformityReport
 from certool.services.models import (
     CertInfo,
     CrlInfo,
@@ -13,6 +14,7 @@ from certool.services.models import (
     TimestampInfo,
 )
 from certool.ui.cert_detail_view import CertDetailView
+from certool.ui.conformity_view import ConformityView
 from certool.ui.revoked_view import RevokedView
 from certool.ui.text_view import DetailTextView
 from certool.ui.tree_view import DetailTreeView
@@ -32,6 +34,9 @@ class DetailPanel(QTabWidget):
         self.revoked = RevokedView()
         self._revoked_index = self.addTab(self.revoked, "Revocati")
         self.setTabVisible(self._revoked_index, False)  # solo per le CRL
+        self.conformity = ConformityView()
+        self._conformity_index = self.addTab(self.conformity, "Conformità")
+        self.setTabVisible(self._conformity_index, False)  # solo per i certificati
 
     def clear(self) -> None:
         self.summary.clear()
@@ -39,6 +44,7 @@ class DetailPanel(QTabWidget):
         self.text.clear()
         self.asn1.clear()
         self.revoked.clear()
+        self.conformity.clear()
 
     def show_certificate(
         self,
@@ -47,8 +53,12 @@ class DetailPanel(QTabWidget):
         chain_text: str | None,
         nodes: tuple[DetailNode, ...],
         asn1: tuple[DetailNode, ...],
+        conformity: ConformityReport | None = None,
     ) -> None:
         self._show_revoked_tab(False)
+        self._set_conformity_tab(conformity is not None)
+        if conformity is not None:
+            self.conformity.show_report(conformity)
         self.summary.show_certificate(info, expiry, chain_text)
         self.tree.set_nodes(nodes)
         self.asn1.set_nodes(asn1)
@@ -58,6 +68,7 @@ class DetailPanel(QTabWidget):
         self, info: CsrInfo, nodes: tuple[DetailNode, ...], asn1: tuple[DetailNode, ...]
     ) -> None:
         self._show_revoked_tab(False)
+        self._set_conformity_tab(False)
         self.summary.show_csr(info)
         self.tree.set_nodes(nodes)
         self.asn1.set_nodes(asn1)
@@ -88,6 +99,7 @@ class DetailPanel(QTabWidget):
         asn1: tuple[DetailNode, ...],
     ) -> None:
         self._show_revoked_tab(False)
+        self._set_conformity_tab(False)
         self.summary.show_ocsp(info, signature_text, signature_color)
         self.tree.set_nodes(nodes)
         self.asn1.set_nodes(asn1)
@@ -102,6 +114,7 @@ class DetailPanel(QTabWidget):
         asn1: tuple[DetailNode, ...],
     ) -> None:
         self._show_revoked_tab(False)
+        self._set_conformity_tab(False)
         self.summary.show_timestamp(info, imprint_text, imprint_color)
         self.tree.set_nodes(nodes)
         self.asn1.set_nodes(asn1)
@@ -118,6 +131,13 @@ class DetailPanel(QTabWidget):
     def _show_revoked_tab(self, visible: bool) -> None:
         self.setTabVisible(self._revoked_index, visible)
         if not visible and self.currentIndex() == self._revoked_index:
+            self.setCurrentIndex(0)
+        if visible:  # le altre viste (CRL...) non hanno la scheda di conformità
+            self._set_conformity_tab(False)
+
+    def _set_conformity_tab(self, visible: bool) -> None:
+        self.setTabVisible(self._conformity_index, visible)
+        if not visible and self.currentIndex() == self._conformity_index:
             self.setCurrentIndex(0)
 
 

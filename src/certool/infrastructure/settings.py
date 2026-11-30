@@ -1,7 +1,7 @@
 """Impostazioni dell'utente in un piccolo file JSON locale. Nessun dato sensibile."""
 
 import json
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
 from certool.infrastructure.appdata import app_data_directory
@@ -16,10 +16,40 @@ MAX_WARNING_DAYS = 365
 class Settings:
     dark_theme: bool = False
     warning_days: int = 30  # soglia per l'avviso di scadenza imminente
+    # opzioni della verifica di conformità ETSI (docs/controlli-etsi.md, §2)
+    etsi_edition: str = "B04"  # "B04", "ultima" o "entrambe"
+    etsi_expected_qualified: bool = True
+    etsi_ca_crl: bool = True  # la CA offre CRL
+    etsi_ca_ocsp: bool = True  # la CA offre OCSP
+    etsi_subject: str = "auto"  # "auto", "natural" o "legal"
+    etsi_policy_map: dict[str, str] = field(default_factory=dict)  # OID della policy -> classe QCP
 
 
 def settings_path() -> Path:
     return app_data_directory() / SETTINGS_FILE_NAME
+
+
+ETSI_EDITIONS = ("B04", "ultima", "entrambe")
+ETSI_SUBJECTS = ("auto", "natural", "legal")
+ETSI_CLASSES = ("QCP-n", "QCP-l", "QCP-n-qscd", "QCP-l-qscd")
+
+
+def _choice(value: object, allowed: tuple[str, ...], default: str) -> str:
+    return value if isinstance(value, str) and value in allowed else default
+
+
+def _flag(value: object, default: bool) -> bool:
+    return value if isinstance(value, bool) else default
+
+
+def _policy_map(value: object) -> dict[str, str]:
+    if not isinstance(value, dict):
+        return {}
+    return {
+        k: v
+        for k, v in value.items()
+        if isinstance(k, str) and isinstance(v, str) and v in ETSI_CLASSES and k.strip()
+    }
 
 
 def _sanitize(raw: object) -> Settings:
@@ -37,6 +67,14 @@ def _sanitize(raw: object) -> Settings:
     return Settings(
         dark_theme=dark if isinstance(dark, bool) else defaults.dark_theme,
         warning_days=days if valid_days else defaults.warning_days,  # type: ignore[arg-type]
+        etsi_edition=_choice(raw.get("etsi_edition"), ETSI_EDITIONS, defaults.etsi_edition),
+        etsi_expected_qualified=_flag(
+            raw.get("etsi_expected_qualified"), defaults.etsi_expected_qualified
+        ),
+        etsi_ca_crl=_flag(raw.get("etsi_ca_crl"), defaults.etsi_ca_crl),
+        etsi_ca_ocsp=_flag(raw.get("etsi_ca_ocsp"), defaults.etsi_ca_ocsp),
+        etsi_subject=_choice(raw.get("etsi_subject"), ETSI_SUBJECTS, defaults.etsi_subject),
+        etsi_policy_map=_policy_map(raw.get("etsi_policy_map")),
     )
 
 

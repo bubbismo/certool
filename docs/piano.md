@@ -33,8 +33,8 @@ Decisioni: Python 3.12, venv + pip, PySide6-Essentials, PyInstaller `--onefile`.
 | 19 | Marche temporali RFC 3161: lettura e verifica (introduce `asn1crypto`) | fatta |
 | 20 | ~~Creazione di CRL~~ | eliminata (richiesta utente: le CRL si analizzano e verificano, non si creano) |
 | 21 | ~~Richieste di marca temporale~~ | eliminata (richiesta utente) |
-| 22 | Conformità ETSI: motore dei controlli + primo set (QCStatements, policy, key usage, SAN) | da fare, dopo il catalogo `docs/controlli-etsi.md` |
-| 23 | Conformità ETSI: profili completi (412-2/-3/-4, PSD2, QSCD, suite crittografiche) | da fare |
+| 22 | Conformità ETSI: motore dei controlli, profilo del soggetto, estensioni (C), QCStatements (E), policy (F), scheda «Conformità» e opzioni | fatta |
+| 23 | Conformità ETSI: campi base e nomi (B), algoritmi e chiavi (B-03/B-04), revoca e AIA (D), semantics identifier (G), validity assured (H), sezione «da verificare con evidenze esterne» | da fare |
 | 24 | Validazione del percorso di certificazione (RFC 5280), offline, ancore di fiducia scelte dall'utente | da fare |
 | 24b | Revoca lungo il percorso, con una sola conferma | da fare |
 | 25a | Trusted List UE: importazione da file XML e ricerca dell'emittente | da fare |
@@ -69,9 +69,9 @@ Ordine concordato: 15, 16 → 17, 18, 19 → 22, 23 → 24, 24b, 25, 26 → 27, 
 **Fetta 19 – Marche temporali.** `core/timestamp.py`, `services/timestamp.py`: contenuto (TSTInfo), certificato della TSA, firma, confronto con l'impronta di un file scelto, scheda ASN.1. Test: marche generate dai test con una TSA di prova, controllo incrociato con `openssl ts -verify` se presente.
 
 
-**Fetta 22 – Motore dei controlli ETSI.** Ogni controllo ha identificativo, riferimento alla norma, gravità, applicabilità ed esito (conforme / non conforme / avviso / non applicabile / non verificabile). Scheda «Conformità» con filtro e motivazione. I controlli sono un catalogo versionato, non codice sparso.
+**Fetta 22 – Motore dei controlli ETSI.** Ogni controllo ha identificativo, riferimento alla norma ed edizione, peso («shall», «should»...), base (testo o derivata), applicabilità ed esito (conforme / non conforme / avviso / informazione / non verificabile / non applicabile). Il catalogo è una tabella di dati (`core/conformity/catalog.py`, versione 0.3 del documento `docs/controlli-etsi.md`); i controlli sono funzioni legate all'identificativo (`rules.py`); il motore è puro (`engine.py`). Fatti: profilazione P-01…P-03, estensioni C-01…C-12, QCStatements E-01…E-14, policy e coerenza F-01…F-03 (32 controlli). Scheda «Conformità» (filtro per esito, motivazione, salvataggio del rapporto), opzioni in Strumenti → «Opzioni di conformità ETSI...» (edizioni B04 / ultima / entrambe, qualificato atteso, CA con CRL/OCSP, tipo di soggetto, mappa delle policy del TSP). Con l'edizione B04 un requisito che esiste solo nell'ultima (E-04) non pesa come errore.
 
-**Fetta 23 – Profili completi.** Persona fisica, persona giuridica, sito web, PSD2, QSCD, suite crittografiche; scelta automatica del profilo dalle QcType e dalle policy, con segnalazione delle incoerenze.
+**Fetta 23 – Il resto del catalogo.** Gruppi B (campi base, nomi dell'emittente e del soggetto, algoritmo di firma e chiave secondo TS 119 312, con la regola a data per RSA < 3000 bit), D (AIA, CRL, OCSP, NoRevAvail), G (semantics identifier, formato di serialNumber e organizationIdentifier, con la divergenza EOR/EXC tra le edizioni), H (validity assured) e la sezione «Da verificare con evidenze esterne». Il profilo si rileva già dalla fetta 22.
 
 **Fetta 24 – Percorso di certificazione.** Validazione RFC 5280 offline: firme, validità a una data scelta, basicConstraints/pathLen, key usage, name constraints, estensioni critiche sconosciute, algoritmi. Ancore di fiducia scelte dall'utente (nessuna fiducia implicita nell'archivio di Windows). Esito per ogni anello. Confronto con `openssl verify`.
 

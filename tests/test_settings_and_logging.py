@@ -60,7 +60,13 @@ def test_salvataggio_e_rilettura(tmp_path: Path) -> None:
     path = tmp_path / "sotto" / "settings.json"
     assert save_settings(Settings(dark_theme=True, warning_days=60), path)
     assert load_settings(path) == Settings(dark_theme=True, warning_days=60)
-    assert json.loads(path.read_text(encoding="utf-8")) == {"dark_theme": True, "warning_days": 60}
+    saved = json.loads(path.read_text(encoding="utf-8"))
+    assert saved["dark_theme"] is True and saved["warning_days"] == 60
+    assert set(saved) == {
+        "dark_theme", "warning_days", "etsi_edition", "etsi_expected_qualified", "etsi_ca_crl",
+        "etsi_ca_ocsp", "etsi_subject", "etsi_policy_map",
+    }  # fmt: skip
+    assert "password" not in path.read_text(encoding="utf-8").lower()
 
 
 @pytest.mark.parametrize(
