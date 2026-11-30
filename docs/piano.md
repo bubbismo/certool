@@ -37,8 +37,8 @@ Decisioni: Python 3.12, venv + pip, PySide6-Essentials, PyInstaller `--onefile`.
 | 23 | Conformità ETSI: campi base e nomi (B), algoritmi e chiavi (B-03/B-04), revoca e AIA (D), semantics identifier (G), validity assured (H), sezione «da verificare con evidenze esterne» (I) | fatta |
 | 24 | Validazione del percorso di certificazione (RFC 5280), offline, ancore di fiducia scelte dall'utente | fatta |
 | 24b | Revoca lungo il percorso, con una sola conferma | fatta |
-| 25a | Trusted List UE: importazione da file XML e ricerca dell'emittente | da fare |
-| 25b | Trusted List UE: scarico dalla rete (seconda eccezione di rete) | da fare |
+| 25a | Trusted List UE: importazione da file XML e ricerca dell'emittente | fatta |
+| 25b | Trusted List UE: scarico dalla rete (seconda eccezione di rete) | fatta |
 | 25c | Trusted List UE: verifica della firma della lista | da valutare |
 | 26 | Rapporto di qualificazione (unisce 22–25), esportabile | da fare |
 | 27 | Verifica CAdES (.p7m/.p7s) | da valutare per ultima |
