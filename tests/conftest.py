@@ -43,3 +43,16 @@ def _isolated_app_data(
 ) -> None:
     """I test non devono mai leggere o scrivere i log e le impostazioni reali dell'utente."""
     monkeypatch.setenv("CERTOOL_HOME", str(tmp_path_factory.mktemp("appdata")))
+
+
+@pytest.fixture(autouse=True)
+def _no_global_stylesheet():  # type: ignore[no-untyped-def]
+    """Il foglio di stile (tema) rallenta molto i test: non resta tra un test e l'altro."""
+    yield
+    try:
+        from PySide6.QtWidgets import QApplication
+    except ImportError:  # pragma: no cover
+        return
+    app = QApplication.instance()
+    if app is not None and app.styleSheet():
+        app.setStyleSheet("")

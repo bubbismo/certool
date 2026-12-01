@@ -1,7 +1,7 @@
 """Pannello con i dettagli di un certificato. Solo presentazione."""
 
 from PySide6.QtCore import Qt
-from PySide6.QtWidgets import QFormLayout, QLabel, QScrollArea, QWidget
+from PySide6.QtWidgets import QFormLayout, QLabel, QScrollArea, QVBoxLayout, QWidget
 
 from certool.services.models import (
     CertInfo,
@@ -16,6 +16,7 @@ from certool.services.models import (
     OcspInfo,
     TimestampInfo,
 )
+from certool.ui.cert_header import CertHeader
 
 
 def _fmt_date(value: object) -> str:
@@ -50,6 +51,10 @@ def _key_text(key: KeyInfo) -> str:
     return text + (f" ({key.detail})" if key.detail else "")
 
 
+def _common_name(attrs: tuple[NameAttribute, ...]) -> str | None:
+    return next((a.value for a in attrs if a.label == "commonName"), None)
+
+
 def _fmt_name(attrs: tuple[NameAttribute, ...]) -> str:
     return "\n".join(f"{a.label} = {a.value}" for a in attrs)
 
@@ -58,12 +63,24 @@ class CertDetailView(QScrollArea):
     def __init__(self) -> None:
         super().__init__()
         self.setWidgetResizable(True)
+        self.header = CertHeader()
         self._form = QFormLayout()
+        self._form.setContentsMargins(18, 8, 18, 12)
+        self._form.setVerticalSpacing(7)
+        self._form.setHorizontalSpacing(18)
+        form_widget = QWidget()
+        form_widget.setLayout(self._form)
         body = QWidget()
-        body.setLayout(self._form)
+        layout = QVBoxLayout(body)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(0)
+        layout.addWidget(self.header)
+        layout.addWidget(form_widget)
+        layout.addStretch()
         self.setWidget(body)
 
     def clear(self) -> None:
+        self.header.clear()
         while self._form.rowCount():
             self._form.removeRow(0)
 
@@ -72,6 +89,16 @@ class CertDetailView(QScrollArea):
     ) -> None:
         self.clear()
         key_text = _key_text(info.public_key)
+        self.header.show_card(
+            _common_name(info.subject_attributes) or info.subject,
+            "Certificato autofirmato"
+            if info.self_signed
+            else "Emesso da " + (_common_name(info.issuer_attributes) or info.issuer),
+            [
+                (expiry_text(expiry), expiry_color(expiry)),
+                (key_text, None),
+            ],
+        )
         rows = [
             ("Soggetto", _fmt_name(info.subject_attributes)),
             ("Emittente", _fmt_name(info.issuer_attributes)),

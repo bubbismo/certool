@@ -1,8 +1,8 @@
 from dataclasses import replace
 from pathlib import Path
 
-from PySide6.QtCore import QSignalBlocker, Qt
-from PySide6.QtGui import QAction, QBrush, QColor, QDragEnterEvent, QDropEvent, QKeySequence
+from PySide6.QtCore import QSignalBlocker
+from PySide6.QtGui import QAction, QDragEnterEvent, QDropEvent, QKeySequence
 from PySide6.QtWidgets import (
     QApplication,
     QFileDialog,
@@ -75,9 +75,10 @@ from certool.ui.password_dialog import ask_password
 from certool.ui.path_flow import run_path_validation
 from certool.ui.qualification_flow import run_qualification
 from certool.ui.revocation_flow import run_revocation_check
-from certool.ui.theme import apply_theme
+from certool.ui.theme import apply_theme, status_icon
 from certool.ui.trust_dialog import TrustDialog
 from certool.ui.trustlist_dialog import TrustListDialog, run_issuer_lookup
+from certool.ui.welcome_view import WelcomeView
 
 _EXTRACT_HINTS = {
     ExtractItem.CERTIFICATE: "Salva il certificato selezionato nell'elenco",
@@ -117,8 +118,7 @@ class MainWindow(QMainWindow):
         self._crl: CrlInspection | None = None  # CRL aperta (da file o scaricata)
         self._signature_state: tuple[str, str | None] = (_NOT_VERIFIED, None)
 
-        self._placeholder = QLabel("Apri un certificato (Ctrl+O) o trascinalo qui")
-        self._placeholder.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self._placeholder = WelcomeView()
 
         self._summary = QLabel()
         self._summary.setWordWrap(True)
@@ -126,7 +126,10 @@ class MainWindow(QMainWindow):
         self._chain.currentRowChanged.connect(self._show_selected)
         left = QWidget()
         left_layout = QVBoxLayout(left)
-        self._list_title = QLabel("<b>Certificati nel file</b>")
+        left_layout.setContentsMargins(10, 10, 6, 10)
+        left_layout.setSpacing(8)
+        self._list_title = QLabel("Certificati nel file")
+        self._list_title.setObjectName("PanelTitle")
         left_layout.addWidget(self._list_title)
         left_layout.addWidget(self._chain)
         left_layout.addWidget(self._summary)
@@ -143,6 +146,10 @@ class MainWindow(QMainWindow):
         self.setCentralWidget(self._stack)
 
         self._build_menu()
+        self._placeholder.open_requested.connect(self._choose_file)
+        self._placeholder.csr_requested.connect(self._generate_csr)
+        self._placeholder.convert_requested.connect(self._convert)
+        self.statusBar().showMessage("Pronto: apri un file (Ctrl+O) o trascinalo qui")
 
     def _build_menu(self) -> None:
         open_action = QAction("Apri...", self)
@@ -457,9 +464,10 @@ class MainWindow(QMainWindow):
         self._compare_imprint_action.setEnabled(False)
         self._signature_state = (_NOT_VERIFIED, None)
         self.setWindowTitle(f"CerTool - {inspection.file_name}")
+        self.statusBar().showMessage(f"{inspection.file_name}  ·  CRL")
         info = inspection.info
         self._chain.clear()
-        self._list_title.setText("<b>Lista di revoca nel file</b>")
+        self._list_title.setText("Lista di revoca nel file")
         cn = next((a.value for a in info.issuer_attributes if a.label == "commonName"), None)
         self._set_single_item(f"CRL: {cn or info.issuer}")
         kind = "differenziale (delta)" if info.is_delta else "completa"
@@ -488,9 +496,10 @@ class MainWindow(QMainWindow):
         self._signature_state = (_NOT_VERIFIED, None)
         self._ts_imprint = (_IMPRINT_NOT_CHECKED, None)
         self.setWindowTitle(f"CerTool - {inspection.file_name}")
+        self.statusBar().showMessage(f"{inspection.file_name}  ·  Marca temporale")
         info = inspection.info
         self._chain.clear()
-        self._list_title.setText("<b>Marca temporale nel file</b>")
+        self._list_title.setText("Marca temporale nel file")
         label = info.gen_time.strftime("%d/%m/%Y %H:%M:%S UTC") if info.gen_time else "senza marca"
         self._set_single_item(f"Marca: {label}")
         lines = [
@@ -554,9 +563,10 @@ class MainWindow(QMainWindow):
         self._compare_imprint_action.setEnabled(False)
         self._signature_state = (_NOT_VERIFIED, None)
         self.setWindowTitle(f"CerTool - {inspection.file_name}")
+        self.statusBar().showMessage(f"{inspection.file_name}  ·  Risposta OCSP")
         info = inspection.info
         self._chain.clear()
-        self._list_title.setText("<b>Risposta OCSP nel file</b>")
+        self._list_title.setText("Risposta OCSP nel file")
         responder = next(
             (p.split("=", 1)[1] for p in info.responder.split(",") if p.startswith("CN=")),
             info.responder,
@@ -684,9 +694,10 @@ class MainWindow(QMainWindow):
         self._result = None
         self._source = None
         self.setWindowTitle(f"CerTool - {inspection.file_name}")
+        self.statusBar().showMessage(f"{inspection.file_name}  ·  Richiesta di certificato (CSR)")
         info = inspection.info
         self._chain.clear()
-        self._list_title.setText("<b>Richiesta nel file</b>")
+        self._list_title.setText("Richiesta nel file")
         cn = next((a.value for a in info.subject_attributes if a.label == "commonName"), None)
         self._set_single_item(f"CSR: {cn or info.subject}")
         valid = "valida ✔" if info.signature_valid else "NON valida ✘"
@@ -711,11 +722,16 @@ class MainWindow(QMainWindow):
         self._single_view = False
         self._result = result
         self.setWindowTitle(f"CerTool - {result.file_name}")
+        count = len(result.certificates)
+        self.statusBar().showMessage(
+            f"{result.file_name}  ·  {result.source_format}  ·  "
+            + (f"{count} certificati" if count != 1 else "1 certificato")
+        )
         self._chain.clear()
-        self._list_title.setText("<b>Certificati nel file</b>")
+        self._list_title.setText("Certificati nel file")
         for i in range(len(result.certificates)):
             self._chain.addItem(self._display_name(i))
-            self._chain.item(i).setForeground(QBrush(QColor(expiry_color(result.expiry[i]))))
+            self._chain.item(i).setIcon(status_icon(expiry_color(result.expiry[i])))
         parts = [f"Formato: {result.source_format}"]
         if result.source_format == "P12":
             key = result.private_key_info

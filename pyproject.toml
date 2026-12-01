@@ -38,6 +38,8 @@ select = ["E", "F", "I", "UP", "B", "SIM"]
 "src/certool/core/conformity/*.py" = ["E501"]
 # XML di prova in una riga
 "tests/test_trustlist.py" = ["E501"]
+# foglio di stile Qt: una regola per riga è più leggibile che spezzata
+"src/certool/ui/theme.py" = ["E501"]
 
 [tool.mypy]
 strict = true
