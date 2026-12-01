@@ -15,6 +15,7 @@ from cryptography.x509 import ocsp  # noqa: E402
 from cryptography.x509.oid import ExtendedKeyUsageOID, NameOID  # noqa: E402
 from PySide6.QtWidgets import QApplication, QFileDialog, QMessageBox, QPushButton  # noqa: E402
 
+from certool import __version__
 from certool.core.details import ocsp_asn1, ocsp_tree  # noqa: E402
 from certool.core.detect import ContentKind, Encoding, detect_format  # noqa: E402
 from certool.core.errors import FormatNotRecognizedError  # noqa: E402
@@ -432,7 +433,7 @@ def test_apertura_dalla_finestra(
     window = MainWindow()
     window.open_path(path)
     assert messages == []
-    assert window.windowTitle() == "CerTool - qualunque.bin"
+    assert window.windowTitle() == f"CerTool {__version__} - qualunque.bin"
     assert window._chain.item(0).text() == "OCSP: CA Prova"
     panel = window._detail
     assert not panel.isTabVisible(panel.indexOf(panel.revoked))
@@ -499,7 +500,7 @@ def test_scaricata_dal_controllo_di_revoca_si_apre_da_memoria(
     window = MainWindow()
     window.show_downloaded(_response(pki), "risposta OCSP")
     assert window._ocsp is not None
-    assert window.windowTitle() == "CerTool - risposta OCSP"
+    assert window.windowTitle() == f"CerTool {__version__} - risposta OCSP"
     assert window._source is None
     window.show_downloaded(
         ocsp_to_crl_placeholder(), "x.crl"

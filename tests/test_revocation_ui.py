@@ -187,7 +187,12 @@ def spy(monkeypatch: pytest.MonkeyPatch) -> _Spy:
 
 def _fake_check(spy: _Spy, outcome: CrlOutcome | Exception) -> Any:
     def check(
-        plan: Any, source: Any, password: Any, index: Any, extra_issuer_files: Any = ()
+        plan: Any,
+        source: Any,
+        password: Any,
+        index: Any,
+        extra_issuer_files: Any = (),
+        use_trust_lists: bool = False,
     ) -> CrlOutcome:
         spy.requests += 1
         spy.issuer_files.append(tuple(extra_issuer_files))

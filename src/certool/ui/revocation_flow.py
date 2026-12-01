@@ -7,6 +7,7 @@ verranno contattati. Nessuna richiesta parte in altro modo.
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import datetime
+from enum import Enum
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -147,20 +148,30 @@ class _Worker(QThread):
         password: str | None,
         index: int,
         issuer_files: tuple[Path, ...],
+        use_trust_lists: bool = False,
     ) -> None:
         super().__init__()
         self._method = method
         self._args = (plan, source, password, index)
         self._issuer_files = issuer_files
+        self._use_lists = use_trust_lists
         self.outcome: CrlOutcome | OcspOutcome | None = None
         self.error: Exception | None = None
 
     def run(self) -> None:
         try:
             if self._method is RevocationMethod.OCSP:
-                self.outcome = check_ocsp(*self._args, extra_issuer_files=self._issuer_files)
+                self.outcome = check_ocsp(
+                    *self._args,
+                    extra_issuer_files=self._issuer_files,
+                    use_trust_lists=self._use_lists,
+                )
             else:
-                self.outcome = check_crl(*self._args, extra_issuer_files=self._issuer_files)
+                self.outcome = check_crl(
+                    *self._args,
+                    extra_issuer_files=self._issuer_files,
+                    use_trust_lists=self._use_lists,
+                )
         except Exception as exc:  # noqa: BLE001 - riportata al thread principale
             self.error = exc
 
@@ -194,6 +205,8 @@ def _confirm(
     if plan.unsupported_urls:
         skipped = ", ".join(plan.unsupported_urls)
         text += f"\n\nNon contattati (protocollo non supportato): {skipped}"
+    if plan.issuer_origin:
+        text += f"\n\nCertificato della CA usato per verificare la firma: {plan.issuer_origin}."
     box = QMessageBox(parent)
     box.setIcon(QMessageBox.Icon.Question)
     box.setWindowTitle("Contattare la rete?")
@@ -214,9 +227,10 @@ def _run_request(
     index: int,
     issuer_files: tuple[Path, ...],
     method: RevocationMethod = RevocationMethod.CRL,
+    use_trust_lists: bool = False,
 ) -> CrlOutcome | OcspOutcome | None:
     """Esegue la richiesta in un thread, mostrando un'attesa. Mostra gli errori all'utente."""
-    worker = _Worker(method, plan, source, password, index, issuer_files)
+    worker = _Worker(method, plan, source, password, index, issuer_files, use_trust_lists)
     progress = QProgressDialog("Contatto il server della CA...", "", 0, 0, parent)
     progress.setCancelButton(None)
     progress.setWindowTitle("Verifica di revoca")
@@ -366,6 +380,35 @@ def _ask_issuer_file(
     return Path(name) if name else None
 
 
+class IssuerChoice(Enum):
+    LISTS = "liste"
+    FILE = "file"
+    CANCEL = "annulla"
+
+
+def _ask_issuer_from_lists(parent: QWidget, plan: RevocationPlan) -> IssuerChoice:
+    """Il certificato della CA non è nel file ma c'è nelle liste UE importate: le si usa?"""
+    box = QMessageBox(parent)
+    box.setIcon(QMessageBox.Icon.Question)
+    box.setWindowTitle("Cercare la CA nelle liste UE?")
+    box.setText(
+        f"Il certificato dell'emittente non è nel file aperto:\n{plan.issuer_name}\n\n"
+        f"L'ho trovato nelle {plan.issuer_origin}.\n\n"
+        "Vuoi usarlo per verificare la firma della CRL o della risposta OCSP? La ricerca avviene "
+        "sul tuo computer, nelle liste già importate: non usa la rete."
+    )
+    use = box.addButton("Usa le liste UE", QMessageBox.ButtonRole.AcceptRole)
+    choose = box.addButton("Scegli il file...", QMessageBox.ButtonRole.ActionRole)
+    cancel = box.addButton("Annulla", QMessageBox.ButtonRole.RejectRole)
+    box.setDefaultButton(cancel)
+    box.exec()
+    if box.clickedButton() is use:
+        return IssuerChoice.LISTS
+    if box.clickedButton() is choose:
+        return IssuerChoice.FILE
+    return IssuerChoice.CANCEL
+
+
 def run_revocation_check(
     parent: QWidget,
     source: Path,
@@ -376,9 +419,11 @@ def run_revocation_check(
 ) -> None:
     issuer_files: list[Path] = []
     retry_reason: str | None = None
+    use_lists = False
+    lists_offered = False
     while True:
         try:
-            plan = plan_revocation_check(source, password, cert_index, issuer_files)
+            plan = plan_revocation_check(source, password, cert_index, issuer_files, use_lists)
         except CerToolError as exc:
             if not issuer_files:
                 QMessageBox.warning(parent, "Verifica non possibile", str(exc))
@@ -394,6 +439,18 @@ def run_revocation_check(
             return
         if not plan.issuer_missing:
             break
+        if not lists_offered and not issuer_files:
+            # prima si guarda nelle liste UE importate (in locale): se c'è, si chiede se usarla
+            lists_offered = True
+            found = plan_revocation_check(source, password, cert_index, issuer_files, True)
+            if not found.issuer_missing and found.issuer_origin:
+                choice = _ask_issuer_from_lists(parent, found)
+                if choice is IssuerChoice.CANCEL:
+                    return
+                if choice is IssuerChoice.LISTS:
+                    use_lists = True
+                    plan = found
+                    break
         # manca l'emittente: invece di rinunciare, si chiede il file della CA
         if issuer_files:
             retry_reason = retry_reason or plan.problem
@@ -411,6 +468,8 @@ def run_revocation_check(
         return
     if not _confirm(parent, plan, method):
         return
-    outcome = _run_request(parent, plan, source, password, cert_index, tuple(issuer_files), method)
+    outcome = _run_request(
+        parent, plan, source, password, cert_index, tuple(issuer_files), method, use_lists
+    )
     if outcome is not None:
         _show_outcome(parent, plan.subject, outcome, on_analyze)

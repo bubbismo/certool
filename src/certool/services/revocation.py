@@ -18,6 +18,7 @@ from enum import Enum
 from pathlib import Path
 
 from cryptography import x509
+from cryptography.hazmat.primitives import serialization
 
 from certool.core.certificate import load_certificates
 from certool.core.errors import CerToolError
@@ -33,6 +34,7 @@ from certool.core.revocation import (
 from certool.core.verification import verify_chain
 from certool.infrastructure import network
 from certool.infrastructure.files import read_file
+from certool.services.trustlist import CaFromList, find_ca_certificates
 
 log = logging.getLogger("certool.services.revocation")
 
@@ -92,6 +94,8 @@ class RevocationPlan:
     # chiedendo all'utente il file della CA
     issuer_missing: bool = False
     issuer_name: str = ""  # nome dell'emittente atteso, da mostrare per scegliere il file giusto
+    # se il certificato della CA viene dalle liste di fiducia UE importate: da dove (da mostrare)
+    issuer_origin: str = ""
 
     def urls_for(self, method: RevocationMethod) -> tuple[str, ...]:
         return self.crl_urls if method is RevocationMethod.CRL else self.ocsp_urls
@@ -165,20 +169,39 @@ class _IssuerLookup:
     missing: bool  # True se manca soltanto: si può rimediare scegliendo il file della CA
 
 
-def _load_with_extra_issuers(
-    source: Path, password: str | None, extra_issuer_files: Sequence[Path]
-) -> tuple[list[x509.Certificate], int]:
-    """(tutti i certificati, quanti sono quelli del file principale).
+@dataclass(frozen=True)
+class _Loaded:
+    certs: list[x509.Certificate]
+    main_count: int
+    from_lists: dict[bytes, CaFromList]  # DER -> provenienza, per i certificati delle liste UE
 
-    Dopo quelli del file principale vengono i certificati dei file di CA scelti dall'utente.
-    I file aggiuntivi servono SOLO a trovare l'emittente: restano in coda, così gli indici
-    dei certificati del file principale non cambiano. Si leggono dal disco, mai dalla rete.
+
+def _load_with_extra_issuers(
+    source: Path,
+    password: str | None,
+    extra_issuer_files: Sequence[Path],
+    use_trust_lists: bool = False,
+    cert_index: int = 0,
+) -> _Loaded:
+    """Tutti i certificati: prima quelli del file principale, poi le CA aggiuntive.
+
+    Le CA aggiuntive sono i file scelti dall'utente e, se richiesto, i certificati di CA delle
+    liste di fiducia UE importate con il nome dell'emittente di `cert_index` (attivi alla data
+    di emissione). Servono SOLO a trovare l'emittente: restano in coda, così gli indici dei
+    certificati del file principale non cambiano. Si leggono dal disco, mai dalla rete.
     """
     certs = _load_certificates(source, password)
     main_count = len(certs)
     for path in extra_issuer_files:
         certs.extend(load_certificates(read_file(path)))
-    return certs, main_count
+    from_lists: dict[bytes, CaFromList] = {}
+    if use_trust_lists and 0 <= cert_index < main_count:
+        target = certs[cert_index]
+        for candidate in find_ca_certificates(target.issuer, target.not_valid_before_utc):
+            der = candidate.certificate.public_bytes(serialization.Encoding.DER)
+            from_lists[der] = candidate
+            certs.append(candidate.certificate)
+    return _Loaded(certs, main_count, from_lists)
 
 
 def _find_issuer(
@@ -202,18 +225,30 @@ def _find_issuer(
     return _IssuerLookup(certs[link.issuer_index], None, False)
 
 
+def _origin(loaded: _Loaded, issuer: x509.Certificate | None) -> str:
+    if issuer is None:
+        return ""
+    found = loaded.from_lists.get(issuer.public_bytes(serialization.Encoding.DER))
+    return found.origin if found is not None else ""
+
+
 def plan_revocation_check(
     source: Path,
     password: str | None,
     cert_index: int,
     extra_issuer_files: Sequence[Path] = (),
+    use_trust_lists: bool = False,
 ) -> RevocationPlan:
     """Prepara il controllo SENZA usare la rete: legge i file e raccoglie gli URL.
 
     Se l'emittente non è nel file il piano lo segnala (`issuer_missing`): l'interfaccia può
-    chiedere all'utente il file della CA e rifare il piano passandolo in `extra_issuer_files`.
+    chiedere all'utente il file della CA, o se cercarla nelle liste di fiducia UE importate
+    (`use_trust_lists`), e rifare il piano.
     """
-    certs, main_count = _load_with_extra_issuers(source, password, extra_issuer_files)
+    loaded = _load_with_extra_issuers(
+        source, password, extra_issuer_files, use_trust_lists, cert_index
+    )
+    certs, main_count = loaded.certs, loaded.main_count
     if not 0 <= cert_index < main_count:
         raise RevocationError("Il certificato richiesto non è presente nel file.")
     cert = certs[cert_index]
@@ -235,6 +270,7 @@ def plan_revocation_check(
         problem=problem,
         issuer_missing=issuer_missing,
         issuer_name=cert.issuer.rfc4514_string(),
+        issuer_origin=_origin(loaded, lookup.issuer),
     )
 
 
@@ -252,11 +288,15 @@ def _prepare(
     password: str | None,
     cert_index: int,
     extra_issuer_files: Sequence[Path],
+    use_trust_lists: bool = False,
 ) -> _Prepared:
     """Controlli comuni prima di toccare la rete. Non usa la rete."""
     if not plan.can_check(method):
         raise RevocationError(plan.unavailable_reason(method) or "Nessun URL da contattare.")
-    certs, main_count = _load_with_extra_issuers(source, password, extra_issuer_files)
+    loaded = _load_with_extra_issuers(
+        source, password, extra_issuer_files, use_trust_lists, cert_index
+    )
+    certs, main_count = loaded.certs, loaded.main_count
     if not 0 <= cert_index < main_count:
         raise RevocationError("Il certificato richiesto non è presente nel file.")
     cert = certs[cert_index]
@@ -362,6 +402,7 @@ def check_crl(
     cert_index: int,
     *,
     extra_issuer_files: Sequence[Path] = (),
+    use_trust_lists: bool = False,
     fetch: Fetcher = network.fetch,
     now: datetime | None = None,
 ) -> CrlOutcome:
@@ -372,7 +413,13 @@ def check_crl(
     di CA usati per costruire il piano.
     """
     prepared = _prepare(
-        plan, RevocationMethod.CRL, source, password, cert_index, extra_issuer_files
+        plan,
+        RevocationMethod.CRL,
+        source,
+        password,
+        cert_index,
+        extra_issuer_files,
+        use_trust_lists,
     )
     return crl_for_certificate(prepared.cert, prepared.issuer, prepared.urls, fetch=fetch, now=now)
 
@@ -384,6 +431,7 @@ def check_ocsp(
     cert_index: int,
     *,
     extra_issuer_files: Sequence[Path] = (),
+    use_trust_lists: bool = False,
     fetch: Fetcher = network.fetch,
     now: datetime | None = None,
 ) -> OcspOutcome:
@@ -393,6 +441,12 @@ def check_ocsp(
     del piano che compaiono davvero nel certificato (estensione AIA).
     """
     prepared = _prepare(
-        plan, RevocationMethod.OCSP, source, password, cert_index, extra_issuer_files
+        plan,
+        RevocationMethod.OCSP,
+        source,
+        password,
+        cert_index,
+        extra_issuer_files,
+        use_trust_lists,
     )
     return ocsp_for_certificate(prepared.cert, prepared.issuer, prepared.urls, fetch=fetch, now=now)
