@@ -342,8 +342,8 @@ def test_le_due_voci_di_menu(
     window = MainWindow()
     assert not window._revocation_action.isEnabled()
     assert not window._ocsp_action.isEnabled()
-    assert window._revocation_action.text() == "Verifica stato di revoca (CRL)..."
-    assert window._ocsp_action.text() == "Verifica stato di revoca (OCSP)..."
+    assert window._revocation_action.text() == "Con la CRL..."
+    assert window._ocsp_action.text() == "Con l'OCSP..."
     assert "quale certificato" in window._ocsp_action.toolTip()  # avviso già nel suggerimento
     window._show_result(inspect_file(_p12(tmp_path, ocsp=True, crl=True), "pw"))
     assert window._revocation_action.isEnabled()

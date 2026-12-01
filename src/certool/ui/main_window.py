@@ -89,9 +89,9 @@ _EXTRACT_HINTS = {
 FILE_FILTER = "Certificati e chiavi (*.p12 *.pfx *.pem *.crt *.cer *.der);;Tutti i file (*.*)"
 
 
-_NOT_VERIFIED = "Non verificata: usa Strumenti → «Verifica la firma con il certificato della CA...»"
+_NOT_VERIFIED = "Non verificata: usa Verifica → «Verifica la firma con il certificato della CA...»"
 _IMPRINT_NOT_CHECKED = (
-    "Non confrontata: usa Strumenti → «Confronta la marca temporale con un file...»"
+    "Non confrontata: usa Verifica → «Confronta la marca temporale con un file...»"
 )
 _OCSP_ROLE_TEXT = {
     ResponderRole.ISSUER: "la CA emittente",
@@ -151,6 +151,17 @@ class MainWindow(QMainWindow):
         file_menu = self.menuBar().addMenu("File")
         file_menu.addAction(open_action)
 
+        # --- Crea e converti: produce o trasforma file ---
+        create_menu = self.menuBar().addMenu("Crea e converti")
+        create_menu.addAction("Genera chiave privata e CSR...", self._generate_csr)
+        create_menu.addAction("Crea P12 da chiave e certificato...", self._create_p12)
+        create_menu.addSeparator()
+        create_menu.addAction("Converti formato (PEM / DER / Base64)...", self._convert)
+        self._rewrite_action = create_menu.addAction(
+            "P12: cambia password o ricifra...", self._rewrite
+        )
+        self._rewrite_action.setEnabled(False)
+
         extract_menu = self.menuBar().addMenu("Estrai dal file aperto")
         extract_menu.setToolTipsVisible(True)  # per spiegare perché una voce non è disponibile
         self._extract_actions: dict[ExtractItem, QAction] = {}
@@ -165,65 +176,70 @@ class MainWindow(QMainWindow):
             action.triggered.connect(lambda _=False, i=item: self._extract(i))
             self._extract_actions[item] = action
         self._refresh_extract_actions(None)
-        tools_menu = self.menuBar().addMenu("Strumenti")
-        tools_menu.addAction("Converti formato (PEM / DER / Base64)...", self._convert)
-        self._rewrite_action = tools_menu.addAction(
-            "P12: cambia password o ricifra...", self._rewrite
-        )
-        self._rewrite_action.setEnabled(False)
-        tools_menu.setToolTipsVisible(True)
-        self._revocation_action = tools_menu.addAction(
-            "Verifica stato di revoca (CRL)...",
-            lambda: self._check_revocation(RevocationMethod.CRL),
-        )
-        self._revocation_action.setToolTip(
-            "Contatta la rete, solo dopo la tua conferma, per scaricare la CRL del certificato"
-        )
-        self._ocsp_action = tools_menu.addAction(
-            "Verifica stato di revoca (OCSP)...",
-            lambda: self._check_revocation(RevocationMethod.OCSP),
-        )
-        self._ocsp_action.setToolTip(
-            "Contatta la rete, solo dopo la tua conferma, per interrogare il server OCSP: "
-            "il server saprà quale certificato stai controllando"
-        )
-        self._path_action = tools_menu.addAction(
+
+        # --- Verifica: controlli sul certificato (o sul file) aperto ---
+        check_menu = self.menuBar().addMenu("Verifica")
+        check_menu.setToolTipsVisible(True)
+        self._path_action = check_menu.addAction(
             "Valida il percorso di certificazione...", self._validate_path
         )
         self._path_action.setToolTip(
             "Controlla firme, validità, vincoli e nomi fino a un'ancora di fiducia scelta da te"
         )
-        tools_menu.addAction("Ancore di fiducia...", self._trust_anchors)
-        self._issuer_action = tools_menu.addAction(
-            "Verifica l'emittente nelle liste di fiducia UE...", self._lookup_issuer
+        revocation_menu = check_menu.addMenu("Stato di revoca")
+        revocation_menu.setToolTipsVisible(True)
+        self._revocation_action = revocation_menu.addAction(
+            "Con la CRL...", lambda: self._check_revocation(RevocationMethod.CRL)
         )
-        self._issuer_action.setToolTip(
-            "Cerca nelle liste di fiducia importate se l'emittente è un prestatore qualificato"
+        self._revocation_action.setToolTip(
+            "Contatta la rete, solo dopo la tua conferma, per scaricare la CRL del certificato"
         )
-        tools_menu.addAction("Liste di fiducia UE...", self._trust_lists)
-        self._qualification_action = tools_menu.addAction(
+        self._ocsp_action = revocation_menu.addAction(
+            "Con l'OCSP...", lambda: self._check_revocation(RevocationMethod.OCSP)
+        )
+        self._ocsp_action.setToolTip(
+            "Contatta la rete, solo dopo la tua conferma, per interrogare il server OCSP: "
+            "il server saprà quale certificato stai controllando"
+        )
+        check_menu.addSeparator()
+        self._verify_signature_action = check_menu.addAction(
+            "Verifica la firma con il certificato della CA...", self._verify_signature
+        )
+        self._verify_signature_action.setToolTip(
+            "Disponibile quando è aperta una CRL, una risposta OCSP o una marca temporale"
+        )
+        self._verify_signature_action.setEnabled(False)
+        self._compare_imprint_action = check_menu.addAction(
+            "Confronta la marca temporale con un file...", self._compare_timestamp_file
+        )
+        self._compare_imprint_action.setToolTip("Disponibile quando è aperta una marca temporale")
+        self._compare_imprint_action.setEnabled(False)
+        check_menu.addSeparator()
+        check_menu.addAction("Confronta due certificati...", self._compare)
+
+        # --- Qualificazione UE: eIDAS, liste di fiducia, conformità ETSI ---
+        eu_menu = self.menuBar().addMenu("Qualificazione UE")
+        eu_menu.setToolTipsVisible(True)
+        self._qualification_action = eu_menu.addAction(
             "Rapporto di qualificazione...", self._qualification_report
         )
         self._qualification_action.setToolTip(
             "Riunisce conformità ETSI, percorso, liste di fiducia e (a richiesta) revoca"
         )
+        self._issuer_action = eu_menu.addAction(
+            "Verifica l'emittente nelle liste di fiducia UE...", self._lookup_issuer
+        )
+        self._issuer_action.setToolTip(
+            "Cerca nelle liste di fiducia importate se l'emittente è un prestatore qualificato"
+        )
+        eu_menu.addSeparator()
+        eu_menu.addAction("Opzioni di conformità ETSI...", self._conformity_options)
+
+        # --- Fiducia: le fonti usate dalle verifiche ---
+        trust_menu = self.menuBar().addMenu("Fiducia")
+        trust_menu.addAction("Ancore di fiducia...", self._trust_anchors)
+        trust_menu.addAction("Liste di fiducia UE...", self._trust_lists)
         self._set_revocation_enabled(False)
-        self._verify_signature_action = tools_menu.addAction(
-            "Verifica la firma con il certificato della CA...", self._verify_signature
-        )
-        self._compare_imprint_action = tools_menu.addAction(
-            "Confronta la marca temporale con un file...", self._compare_timestamp_file
-        )
-        self._compare_imprint_action.setToolTip("Disponibile quando è aperta una marca temporale")
-        self._compare_imprint_action.setEnabled(False)
-        self._verify_signature_action.setToolTip(
-            "Disponibile quando è aperta una CRL, una risposta OCSP o una marca temporale"
-        )
-        self._verify_signature_action.setEnabled(False)
-        tools_menu.addAction("Confronta due certificati...", self._compare)
-        tools_menu.addAction("Opzioni di conformità ETSI...", self._conformity_options)
-        tools_menu.addAction("Genera chiave privata e CSR...", self._generate_csr)
-        tools_menu.addAction("Crea P12 da chiave e certificato...", self._create_p12)
         file_menu.addSeparator()
         file_menu.addAction("Esci", self.close)
 

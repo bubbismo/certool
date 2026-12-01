@@ -20,10 +20,10 @@ VIEWABLE_KINDS = frozenset(
 
 _HINTS = {
     ContentKind.PRIVATE_KEY: (
-        "Per cambiarne il formato usa Strumenti → «Converti formato»; "
+        "Per cambiarne il formato usa Crea e converti → «Converti formato»; "
         "per averla in un P12 usa «Crea P12 da chiave e certificato»."
     ),
-    ContentKind.PUBLIC_KEY: "Per cambiarne il formato usa Strumenti → «Converti formato».",
+    ContentKind.PUBLIC_KEY: "Per cambiarne il formato usa Crea e converti → «Converti formato».",
 }
 
 

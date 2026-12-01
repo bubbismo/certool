@@ -222,7 +222,7 @@ def lookup_issuer(
     warnings: list[str] = []
     if not searchable:
         warnings.append(
-            "Nessuna lista di fiducia importata: importa le liste dei Paesi (Strumenti → "
+            "Nessuna lista di fiducia importata: importa le liste dei Paesi (Fiducia → "
             "«Liste di fiducia UE...») per poter cercare l'emittente."
         )
     elif not all(i.signature is not None and i.signature.verified for i in infos):
