@@ -270,10 +270,7 @@ def test_con_la_sola_lotl_il_testo_spiega_il_secondo_passo(qapp: QApplication) -
 
     dialog = DownloadConsentDialog(MainWindow(), plan_download())
     assert any("nuova conferma" in label.text() for label in dialog.findChildren(QLabel))
-    assert any(
-        "firma XML delle liste scaricate non viene verificata" in label.text()
-        for label in dialog.findChildren(QLabel)
-    )
+    assert any("firmatari fidati" in label.text() for label in dialog.findChildren(QLabel))
 
 
 def test_annulla_non_contatta_la_rete(qapp: QApplication, monkeypatch: pytest.MonkeyPatch) -> None:

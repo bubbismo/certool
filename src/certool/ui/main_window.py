@@ -1,8 +1,8 @@
 from dataclasses import replace
 from pathlib import Path
 
-from PySide6.QtCore import QSignalBlocker, Qt
-from PySide6.QtGui import QAction, QBrush, QColor, QDragEnterEvent, QDropEvent, QKeySequence
+from PySide6.QtCore import QSignalBlocker
+from PySide6.QtGui import QAction, QDragEnterEvent, QDropEvent, QKeySequence
 from PySide6.QtWidgets import (
     QApplication,
     QFileDialog,
@@ -75,9 +75,10 @@ from certool.ui.password_dialog import ask_password
 from certool.ui.path_flow import run_path_validation
 from certool.ui.qualification_flow import run_qualification
 from certool.ui.revocation_flow import run_revocation_check
-from certool.ui.theme import apply_theme
+from certool.ui.theme import apply_theme, status_icon
 from certool.ui.trust_dialog import TrustDialog
 from certool.ui.trustlist_dialog import TrustListDialog, run_issuer_lookup
+from certool.ui.welcome_view import WelcomeView
 
 _EXTRACT_HINTS = {
     ExtractItem.CERTIFICATE: "Salva il certificato selezionato nell'elenco",
@@ -89,9 +90,9 @@ _EXTRACT_HINTS = {
 FILE_FILTER = "Certificati e chiavi (*.p12 *.pfx *.pem *.crt *.cer *.der);;Tutti i file (*.*)"
 
 
-_NOT_VERIFIED = "Non verificata: usa Strumenti → «Verifica la firma con il certificato della CA...»"
+_NOT_VERIFIED = "Non verificata: usa Verifica → «Verifica la firma con il certificato della CA...»"
 _IMPRINT_NOT_CHECKED = (
-    "Non confrontata: usa Strumenti → «Confronta la marca temporale con un file...»"
+    "Non confrontata: usa Verifica → «Confronta la marca temporale con un file...»"
 )
 _OCSP_ROLE_TEXT = {
     ResponderRole.ISSUER: "la CA emittente",
@@ -117,8 +118,7 @@ class MainWindow(QMainWindow):
         self._crl: CrlInspection | None = None  # CRL aperta (da file o scaricata)
         self._signature_state: tuple[str, str | None] = (_NOT_VERIFIED, None)
 
-        self._placeholder = QLabel("Apri un certificato (Ctrl+O) o trascinalo qui")
-        self._placeholder.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self._placeholder = WelcomeView()
 
         self._summary = QLabel()
         self._summary.setWordWrap(True)
@@ -126,7 +126,10 @@ class MainWindow(QMainWindow):
         self._chain.currentRowChanged.connect(self._show_selected)
         left = QWidget()
         left_layout = QVBoxLayout(left)
-        self._list_title = QLabel("<b>Certificati nel file</b>")
+        left_layout.setContentsMargins(10, 10, 6, 10)
+        left_layout.setSpacing(8)
+        self._list_title = QLabel("Certificati nel file")
+        self._list_title.setObjectName("PanelTitle")
         left_layout.addWidget(self._list_title)
         left_layout.addWidget(self._chain)
         left_layout.addWidget(self._summary)
@@ -143,6 +146,10 @@ class MainWindow(QMainWindow):
         self.setCentralWidget(self._stack)
 
         self._build_menu()
+        self._placeholder.open_requested.connect(self._choose_file)
+        self._placeholder.csr_requested.connect(self._generate_csr)
+        self._placeholder.convert_requested.connect(self._convert)
+        self.statusBar().showMessage("Pronto: apri un file (Ctrl+O) o trascinalo qui")
 
     def _build_menu(self) -> None:
         open_action = QAction("Apri...", self)
@@ -150,6 +157,17 @@ class MainWindow(QMainWindow):
         open_action.triggered.connect(self._choose_file)
         file_menu = self.menuBar().addMenu("File")
         file_menu.addAction(open_action)
+
+        # --- Crea e converti: produce o trasforma file ---
+        create_menu = self.menuBar().addMenu("Crea e converti")
+        create_menu.addAction("Genera chiave privata e CSR...", self._generate_csr)
+        create_menu.addAction("Crea P12 da chiave e certificato...", self._create_p12)
+        create_menu.addSeparator()
+        create_menu.addAction("Converti formato (PEM / DER / Base64)...", self._convert)
+        self._rewrite_action = create_menu.addAction(
+            "P12: cambia password o ricifra...", self._rewrite
+        )
+        self._rewrite_action.setEnabled(False)
 
         extract_menu = self.menuBar().addMenu("Estrai dal file aperto")
         extract_menu.setToolTipsVisible(True)  # per spiegare perché una voce non è disponibile
@@ -165,65 +183,70 @@ class MainWindow(QMainWindow):
             action.triggered.connect(lambda _=False, i=item: self._extract(i))
             self._extract_actions[item] = action
         self._refresh_extract_actions(None)
-        tools_menu = self.menuBar().addMenu("Strumenti")
-        tools_menu.addAction("Converti formato (PEM / DER / Base64)...", self._convert)
-        self._rewrite_action = tools_menu.addAction(
-            "P12: cambia password o ricifra...", self._rewrite
-        )
-        self._rewrite_action.setEnabled(False)
-        tools_menu.setToolTipsVisible(True)
-        self._revocation_action = tools_menu.addAction(
-            "Verifica stato di revoca (CRL)...",
-            lambda: self._check_revocation(RevocationMethod.CRL),
-        )
-        self._revocation_action.setToolTip(
-            "Contatta la rete, solo dopo la tua conferma, per scaricare la CRL del certificato"
-        )
-        self._ocsp_action = tools_menu.addAction(
-            "Verifica stato di revoca (OCSP)...",
-            lambda: self._check_revocation(RevocationMethod.OCSP),
-        )
-        self._ocsp_action.setToolTip(
-            "Contatta la rete, solo dopo la tua conferma, per interrogare il server OCSP: "
-            "il server saprà quale certificato stai controllando"
-        )
-        self._path_action = tools_menu.addAction(
+
+        # --- Verifica: controlli sul certificato (o sul file) aperto ---
+        check_menu = self.menuBar().addMenu("Verifica")
+        check_menu.setToolTipsVisible(True)
+        self._path_action = check_menu.addAction(
             "Valida il percorso di certificazione...", self._validate_path
         )
         self._path_action.setToolTip(
             "Controlla firme, validità, vincoli e nomi fino a un'ancora di fiducia scelta da te"
         )
-        tools_menu.addAction("Ancore di fiducia...", self._trust_anchors)
-        self._issuer_action = tools_menu.addAction(
-            "Verifica l'emittente nelle liste di fiducia UE...", self._lookup_issuer
+        revocation_menu = check_menu.addMenu("Stato di revoca")
+        revocation_menu.setToolTipsVisible(True)
+        self._revocation_action = revocation_menu.addAction(
+            "Con la CRL...", lambda: self._check_revocation(RevocationMethod.CRL)
         )
-        self._issuer_action.setToolTip(
-            "Cerca nelle liste di fiducia importate se l'emittente è un prestatore qualificato"
+        self._revocation_action.setToolTip(
+            "Contatta la rete, solo dopo la tua conferma, per scaricare la CRL del certificato"
         )
-        tools_menu.addAction("Liste di fiducia UE...", self._trust_lists)
-        self._qualification_action = tools_menu.addAction(
+        self._ocsp_action = revocation_menu.addAction(
+            "Con l'OCSP...", lambda: self._check_revocation(RevocationMethod.OCSP)
+        )
+        self._ocsp_action.setToolTip(
+            "Contatta la rete, solo dopo la tua conferma, per interrogare il server OCSP: "
+            "il server saprà quale certificato stai controllando"
+        )
+        check_menu.addSeparator()
+        self._verify_signature_action = check_menu.addAction(
+            "Verifica la firma con il certificato della CA...", self._verify_signature
+        )
+        self._verify_signature_action.setToolTip(
+            "Disponibile quando è aperta una CRL, una risposta OCSP o una marca temporale"
+        )
+        self._verify_signature_action.setEnabled(False)
+        self._compare_imprint_action = check_menu.addAction(
+            "Confronta la marca temporale con un file...", self._compare_timestamp_file
+        )
+        self._compare_imprint_action.setToolTip("Disponibile quando è aperta una marca temporale")
+        self._compare_imprint_action.setEnabled(False)
+        check_menu.addSeparator()
+        check_menu.addAction("Confronta due certificati...", self._compare)
+
+        # --- Qualificazione UE: eIDAS, liste di fiducia, conformità ETSI ---
+        eu_menu = self.menuBar().addMenu("Qualificazione UE")
+        eu_menu.setToolTipsVisible(True)
+        self._qualification_action = eu_menu.addAction(
             "Rapporto di qualificazione...", self._qualification_report
         )
         self._qualification_action.setToolTip(
             "Riunisce conformità ETSI, percorso, liste di fiducia e (a richiesta) revoca"
         )
+        self._issuer_action = eu_menu.addAction(
+            "Verifica l'emittente nelle liste di fiducia UE...", self._lookup_issuer
+        )
+        self._issuer_action.setToolTip(
+            "Cerca nelle liste di fiducia importate se l'emittente è un prestatore qualificato"
+        )
+        eu_menu.addSeparator()
+        eu_menu.addAction("Opzioni di conformità ETSI...", self._conformity_options)
+
+        # --- Fiducia: le fonti usate dalle verifiche ---
+        trust_menu = self.menuBar().addMenu("Fiducia")
+        trust_menu.addAction("Ancore di fiducia...", self._trust_anchors)
+        trust_menu.addAction("Liste di fiducia UE...", self._trust_lists)
         self._set_revocation_enabled(False)
-        self._verify_signature_action = tools_menu.addAction(
-            "Verifica la firma con il certificato della CA...", self._verify_signature
-        )
-        self._compare_imprint_action = tools_menu.addAction(
-            "Confronta la marca temporale con un file...", self._compare_timestamp_file
-        )
-        self._compare_imprint_action.setToolTip("Disponibile quando è aperta una marca temporale")
-        self._compare_imprint_action.setEnabled(False)
-        self._verify_signature_action.setToolTip(
-            "Disponibile quando è aperta una CRL, una risposta OCSP o una marca temporale"
-        )
-        self._verify_signature_action.setEnabled(False)
-        tools_menu.addAction("Confronta due certificati...", self._compare)
-        tools_menu.addAction("Opzioni di conformità ETSI...", self._conformity_options)
-        tools_menu.addAction("Genera chiave privata e CSR...", self._generate_csr)
-        tools_menu.addAction("Crea P12 da chiave e certificato...", self._create_p12)
         file_menu.addSeparator()
         file_menu.addAction("Esci", self.close)
 
@@ -441,9 +464,10 @@ class MainWindow(QMainWindow):
         self._compare_imprint_action.setEnabled(False)
         self._signature_state = (_NOT_VERIFIED, None)
         self.setWindowTitle(f"CerTool - {inspection.file_name}")
+        self.statusBar().showMessage(f"{inspection.file_name}  ·  CRL")
         info = inspection.info
         self._chain.clear()
-        self._list_title.setText("<b>Lista di revoca nel file</b>")
+        self._list_title.setText("Lista di revoca nel file")
         cn = next((a.value for a in info.issuer_attributes if a.label == "commonName"), None)
         self._set_single_item(f"CRL: {cn or info.issuer}")
         kind = "differenziale (delta)" if info.is_delta else "completa"
@@ -472,9 +496,10 @@ class MainWindow(QMainWindow):
         self._signature_state = (_NOT_VERIFIED, None)
         self._ts_imprint = (_IMPRINT_NOT_CHECKED, None)
         self.setWindowTitle(f"CerTool - {inspection.file_name}")
+        self.statusBar().showMessage(f"{inspection.file_name}  ·  Marca temporale")
         info = inspection.info
         self._chain.clear()
-        self._list_title.setText("<b>Marca temporale nel file</b>")
+        self._list_title.setText("Marca temporale nel file")
         label = info.gen_time.strftime("%d/%m/%Y %H:%M:%S UTC") if info.gen_time else "senza marca"
         self._set_single_item(f"Marca: {label}")
         lines = [
@@ -538,9 +563,10 @@ class MainWindow(QMainWindow):
         self._compare_imprint_action.setEnabled(False)
         self._signature_state = (_NOT_VERIFIED, None)
         self.setWindowTitle(f"CerTool - {inspection.file_name}")
+        self.statusBar().showMessage(f"{inspection.file_name}  ·  Risposta OCSP")
         info = inspection.info
         self._chain.clear()
-        self._list_title.setText("<b>Risposta OCSP nel file</b>")
+        self._list_title.setText("Risposta OCSP nel file")
         responder = next(
             (p.split("=", 1)[1] for p in info.responder.split(",") if p.startswith("CN=")),
             info.responder,
@@ -668,9 +694,10 @@ class MainWindow(QMainWindow):
         self._result = None
         self._source = None
         self.setWindowTitle(f"CerTool - {inspection.file_name}")
+        self.statusBar().showMessage(f"{inspection.file_name}  ·  Richiesta di certificato (CSR)")
         info = inspection.info
         self._chain.clear()
-        self._list_title.setText("<b>Richiesta nel file</b>")
+        self._list_title.setText("Richiesta nel file")
         cn = next((a.value for a in info.subject_attributes if a.label == "commonName"), None)
         self._set_single_item(f"CSR: {cn or info.subject}")
         valid = "valida ✔" if info.signature_valid else "NON valida ✘"
@@ -695,11 +722,16 @@ class MainWindow(QMainWindow):
         self._single_view = False
         self._result = result
         self.setWindowTitle(f"CerTool - {result.file_name}")
+        count = len(result.certificates)
+        self.statusBar().showMessage(
+            f"{result.file_name}  ·  {result.source_format}  ·  "
+            + (f"{count} certificati" if count != 1 else "1 certificato")
+        )
         self._chain.clear()
-        self._list_title.setText("<b>Certificati nel file</b>")
+        self._list_title.setText("Certificati nel file")
         for i in range(len(result.certificates)):
             self._chain.addItem(self._display_name(i))
-            self._chain.item(i).setForeground(QBrush(QColor(expiry_color(result.expiry[i]))))
+            self._chain.item(i).setIcon(status_icon(expiry_color(result.expiry[i])))
         parts = [f"Formato: {result.source_format}"]
         if result.source_format == "P12":
             key = result.private_key_info

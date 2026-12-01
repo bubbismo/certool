@@ -2,6 +2,7 @@ import logging
 import sys
 from types import TracebackType
 
+from PySide6.QtCore import QLibraryInfo, QTranslator
 from PySide6.QtWidgets import QApplication, QMessageBox
 
 from certool.services.settings import describe_exception_safely, load_settings, log_location
@@ -33,8 +34,19 @@ def handle_unexpected_error(
         sys.__excepthook__(exc_type, exc, tb)
 
 
+def _install_italian_qt_texts(app: QApplication) -> QTranslator | None:
+    """I pulsanti standard di Qt (Chiudi, Annulla...) in italiano, se i file ci sono."""
+    translator = QTranslator(app)
+    folder = QLibraryInfo.path(QLibraryInfo.LibraryPath.TranslationsPath)
+    if translator.load("qtbase_it", folder):
+        app.installTranslator(translator)
+        return translator
+    return None
+
+
 def run() -> int:
     app = QApplication(sys.argv)
+    _install_italian_qt_texts(app)
     app.setApplicationName("CerTool")
     app.setWindowIcon(app_icon())
     apply_theme(app, dark=load_settings().dark_theme)

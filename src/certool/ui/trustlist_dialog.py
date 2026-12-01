@@ -40,8 +40,24 @@ from certool.services.trustlist_download import (
     download_trust_lists,
     plan_download,
 )
+from certool.services.trustlist_signature import (
+    SignatureStatus,
+    SignerInfo,
+    import_signers,
+    list_signer,
+    list_signers,
+    remove_signer,
+    trust_list_signer,
+)
 
-_RED, _AMBER = QColor(217, 48, 37, 70), QColor(227, 148, 0, 70)
+_RED, _AMBER, _GREEN = QColor(217, 48, 37, 70), QColor(227, 148, 0, 70), QColor(30, 142, 62, 55)
+_SIGNATURE_TINT = {
+    SignatureStatus.VERIFIED: _GREEN,
+    SignatureStatus.UNTRUSTED_SIGNER: _AMBER,
+    SignatureStatus.UNVERIFIABLE: _AMBER,
+    SignatureStatus.INVALID: _RED,
+    SignatureStatus.UNSIGNED: _RED,
+}
 _VERDICT_COLORS = {
     Verdict.QUALIFIED: "#1e8e3e",
     Verdict.QUALIFIED_STATUS_LOST: "#e37400",
@@ -63,6 +79,107 @@ def _date(value: object) -> str:
     return value.strftime("%d/%m/%Y") if value is not None else ""  # type: ignore[attr-defined]
 
 
+def _signature_text(info: TrustListInfo) -> str:
+    if info.signature is not None:
+        return info.signature.status.value
+    return "presente, non verificata" if info.signed else "assente"
+
+
+def _signature_tooltip(info: TrustListInfo) -> str:
+    signature = info.signature
+    assert signature is not None
+    parts = [signature.detail]
+    if signature.signer:
+        parts.append(f"Firmatario: {signature.signer}")
+    if signature.signer_not_after is not None:
+        parts.append(f"Il certificato di firma scade il {_date(signature.signer_not_after)}")
+    parts.append(f"SHA-256 del file: {info.sha256}")
+    return "\n".join(parts)
+
+
+class SignersDialog(QDialog):
+    """I certificati di firma fidati per le liste: li importa l'utente, il programma non li
+    conosce in anticipo."""
+
+    def __init__(self, parent: QWidget) -> None:
+        super().__init__(parent)
+        self.setWindowTitle("Firmatari fidati delle liste")
+        self.resize(760, 380)
+        self._signers: tuple[SignerInfo, ...] = ()
+        layout = QVBoxLayout(self)
+        intro = QLabel(
+            "Sono i certificati con cui è firmata la <b>lista principale</b> dell'UE (elencati "
+            "nella Gazzetta ufficiale dell'Unione europea). Importali da file: il programma non "
+            "ne contiene e non li scarica. Una lista risulta «verificata» se è firmata da uno "
+            "di questi o da un certificato che una lista principale verificata indica per quel "
+            "Paese."
+        )
+        intro.setWordWrap(True)
+        layout.addWidget(intro)
+        self.table = QTableWidget(0, 3)
+        self.table.setHorizontalHeaderLabels(["Soggetto", "Scade il", "SHA-256"])
+        self.table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
+        self.table.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
+        self.table.setSelectionMode(QTableWidget.SelectionMode.SingleSelection)
+        self.table.verticalHeader().setVisible(False)
+        self.table.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
+        self.table.setColumnWidth(1, 90)
+        self.table.setColumnWidth(2, 200)
+        layout.addWidget(self.table)
+        row = QHBoxLayout()
+        add = QPushButton("Importa certificato...")
+        add.clicked.connect(self._import)
+        self.remove_button = QPushButton("Rimuovi il selezionato")
+        self.remove_button.clicked.connect(self._remove)
+        row.addWidget(add)
+        row.addWidget(self.remove_button)
+        row.addStretch()
+        layout.addLayout(row)
+        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Close)
+        buttons.rejected.connect(self.reject)
+        layout.addWidget(buttons)
+        self.refresh()
+
+    def refresh(self) -> None:
+        self._signers = list_signers()
+        self.table.setRowCount(len(self._signers))
+        for row, info in enumerate(self._signers):
+            for column, text in enumerate((info.subject, _date(info.not_after), info.sha256)):
+                item = QTableWidgetItem(text)
+                item.setToolTip(text)
+                self.table.setItem(row, column, item)
+
+    def _import(self) -> None:
+        name, _ = QFileDialog.getOpenFileName(
+            self,
+            "Certificato di firma della lista principale",
+            "",
+            "Certificati (*.cer *.crt *.pem *.der);;Tutti i file (*.*)",
+        )
+        if not name:
+            return
+        try:
+            added = import_signers(Path(name))
+        except CerToolError as exc:
+            QMessageBox.warning(self, "Impossibile importare", str(exc))
+            return
+        if not added:
+            QMessageBox.information(self, "Firmatari fidati", "Già presente: nulla da aggiungere.")
+        self.refresh()
+
+    def _remove(self) -> None:
+        rows = self.table.selectionModel().selectedRows()
+        if not rows:
+            return
+        info = self._signers[rows[0].row()]
+        answer = QMessageBox.question(
+            self, "Rimuovere il certificato", f"Non fidarti più di «{info.subject}»?"
+        )
+        if answer == QMessageBox.StandardButton.Yes:
+            remove_signer(info.sha256)
+            self.refresh()
+
+
 class TrustListDialog(QDialog):
     """Le liste importate, con importazione da file e rimozione."""
 
@@ -75,8 +192,10 @@ class TrustListDialog(QDialog):
         intro = QLabel(
             "Le liste di fiducia (ETSI TS 119 612) dicono quali prestatori di servizi fiduciari "
             "sono qualificati e da quando. Importale da file (una per Paese, dal sito della "
-            "Commissione o dell'autorità nazionale). <b>La firma XML delle liste non viene "
-            "ancora verificata</b>: il contenuto è quello del file che importi."
+            "Commissione o dell'autorità nazionale). La colonna «Firma XML» dice se la firma è "
+            "verificata: servono i certificati di firma della lista principale, che importi "
+            "tu da «Firmatari fidati...». Senza, il contenuto è quello del file che importi e "
+            "non ne è provata l'autenticità."
         )
         intro.setWordWrap(True)
         layout.addWidget(intro)
@@ -96,10 +215,22 @@ class TrustListDialog(QDialog):
         self.download_button = QPushButton("Scarica dalla rete...")
         self.download_button.setToolTip("Contatta la rete solo dopo la tua conferma")
         self.download_button.clicked.connect(self._download)
+        self.signers_button = QPushButton("Firmatari fidati...")
+        self.signers_button.setToolTip(
+            "I certificati con cui è firmata la lista principale: da qui parte la verifica"
+        )
+        self.signers_button.clicked.connect(self._signers_dialog)
+        self.trust_button = QPushButton("Fidati del firmatario...")
+        self.trust_button.setToolTip(
+            "Rende fidato il certificato con cui è firmata la lista selezionata"
+        )
+        self.trust_button.clicked.connect(self._trust_signer)
         self.remove_button = QPushButton("Rimuovi la selezionata")
         self.remove_button.clicked.connect(self._remove)
         row.addWidget(add)
         row.addWidget(self.download_button)
+        row.addWidget(self.signers_button)
+        row.addWidget(self.trust_button)
         row.addWidget(self.remove_button)
         row.addStretch()
         layout.addLayout(row)
@@ -120,16 +251,58 @@ class TrustListDialog(QDialog):
                 _date(info.next_update) + (" (scaduta)" if info.expired else ""),
                 str(info.providers),
                 str(info.qualified_cas),
-                "presente, non verificata" if info.signed else "assente",
+                _signature_text(info),
             ]
             for column, text in enumerate(values):
                 item = QTableWidgetItem(text)
                 item.setToolTip(f"SHA-256 del file: {info.sha256}")
                 if info.expired:
                     item.setBackground(QBrush(_AMBER))
-                if column == 6 and not info.signed:
-                    item.setBackground(QBrush(_RED))
+                if column == 6:
+                    if info.signature is not None:
+                        item.setBackground(QBrush(_SIGNATURE_TINT[info.signature.status]))
+                        item.setToolTip(_signature_tooltip(info))
+                    elif not info.signed:
+                        item.setBackground(QBrush(_RED))
                 self.table.setItem(row, column, item)
+
+    def _trust_signer(self) -> None:
+        rows = self.table.selectionModel().selectedRows()
+        if not rows:
+            QMessageBox.information(self, "Firmatario", "Seleziona prima una lista.")
+            return
+        info = self._infos[rows[0].row()]
+        signer = list_signer(info.sha256)
+        if signer is None:
+            QMessageBox.warning(
+                self,
+                "Firmatario",
+                "La firma di questa lista non è corretta (o manca): non si può fidarsi.",
+            )
+            return
+        answer = QMessageBox.question(
+            self,
+            "Fidarsi del firmatario?",
+            f"La lista di {info.territory} è firmata da:\n\n{signer.subject}\n"
+            f"Scade il {_date(signer.not_after)}\nSHA-256: {signer.sha256}\n\n"
+            "Se confermi, il programma si fiderà di questo certificato per autenticare le liste "
+            "(vale per tutte quelle firmate da lui). Confronta l'impronta con quella pubblicata "
+            "dall'UE se vuoi essere sicuro.",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,
+        )
+        if answer != QMessageBox.StandardButton.Yes:
+            return
+        try:
+            trust_list_signer(info.sha256)
+        except CerToolError as exc:
+            QMessageBox.warning(self, "Firmatario", str(exc))
+            return
+        self.refresh()
+
+    def _signers_dialog(self) -> None:
+        SignersDialog(self).exec()
+        self.refresh()
 
     def territories(self) -> list[str]:
         return [i.territory for i in self._infos]
@@ -316,8 +489,10 @@ class DownloadConsentDialog(QDialog):
         note = QLabel(
             "<b>Cosa viaggia.</b> Una normale richiesta web per ciascun indirizzo: non viene "
             "inviato nulla dei tuoi certificati né altri dati, ma i server vedono il tuo "
-            "indirizzo IP. <b>La firma XML delle liste scaricate non viene verificata</b>: "
-            "contano solo se ti fidi dell'indirizzo da cui arrivano."
+            "indirizzo IP. La firma XML delle liste scaricate si verifica solo se hai "
+            "importato i <b>firmatari fidati</b>. Se non ne hai ancora, il certificato di "
+            "firma della lista principale scaricata viene memorizzato come fidato (fiducia al "
+            "primo uso: l'autenticità poggia sul collegamento https con il server dell'UE)."
         )
         note.setWordWrap(True)
         layout.addWidget(note)

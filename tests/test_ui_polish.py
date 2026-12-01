@@ -63,6 +63,12 @@ def test_il_file_ico_ha_le_dimensioni_attese() -> None:
 # --- impostazioni nella finestra ---
 
 
+@pytest.fixture(autouse=True)
+def _no_restyle(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Questi test controllano il salvataggio del tema, non l'aspetto (ristilare è lento)."""
+    monkeypatch.setattr("certool.ui.main_window.apply_theme", lambda app, dark: None)
+
+
 def test_il_tema_scelto_viene_salvato_e_riletto(qapp: QApplication) -> None:
     window = MainWindow()
     window._set_dark(True)

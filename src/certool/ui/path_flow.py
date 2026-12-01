@@ -154,6 +154,11 @@ class PathOptionsDialog(QDialog):
             "è una tua scelta fidarti del loro contenuto."
         )
         layout.addWidget(self.use_lists)
+        self.lists_verified_only = QCheckBox("Solo le liste con firma XML verificata")
+        self.lists_verified_only.setToolTip(
+            "Esclude le liste la cui firma non è verificata (servono i firmatari fidati)"
+        )
+        layout.addWidget(self.lists_verified_only)
         manage = QPushButton("Gestisci le ancore di fiducia...")
         manage.clicked.connect(self._manage)
         layout.addWidget(manage)
@@ -186,6 +191,7 @@ class PathOptionsDialog(QDialog):
             "qualificate)"
         )
         self.use_lists.setEnabled(listed > 0)
+        self.lists_verified_only.setEnabled(listed > 0)
 
     def chosen_files(self) -> list[Path]:
         return [Path(self.files.item(i).text()) for i in range(self.files.count())]
@@ -225,6 +231,7 @@ class PathOptionsDialog(QDialog):
                 self.validation_time(),
                 use_store=self.use_store.isChecked(),
                 use_trust_lists=self.use_lists.isChecked(),
+                only_verified_lists=self.lists_verified_only.isChecked(),
             )
         except (CerToolError, ValueError) as exc:
             QMessageBox.warning(self, "Validazione non possibile", str(exc))

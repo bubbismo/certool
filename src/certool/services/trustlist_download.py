@@ -23,6 +23,7 @@ from certool.services.trustlist import (
     import_trust_list_bytes,
     load_trust_lists,
 )
+from certool.services.trustlist_signature import adopt_first_signer
 
 log = logging.getLogger("certool.services.trustlist_download")
 
@@ -147,9 +148,18 @@ def download_trust_lists(
         message = "Scaricata e importata."
         if replaced is not None:
             message = "Scaricata: sostituisce la versione precedente."
+        if item.url == LOTL_URL and _from_official_server(response.url):
+            message += " " + adopt_first_signer(response.body)
         log.info("Lista di fiducia scaricata (%s)", item.territory)
         results.append(DownloadResult(item, True, message, info, replaced))
     return tuple(results)
+
+
+def _from_official_server(final_url: str) -> bool:
+    """Il file è arrivato davvero dal server dell'indirizzo fisso, in https (anche dopo i
+    reindirizzamenti): solo allora ci si può fidare del firmatario al primo uso."""
+    final, official = urlsplit(final_url), urlsplit(LOTL_URL)
+    return final.scheme == "https" and final.hostname == official.hostname
 
 
 def _is_known_pointer(url: str) -> bool:

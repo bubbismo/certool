@@ -22,7 +22,7 @@ from certool.infrastructure.files import write_file
 from certool.infrastructure.settings import Settings
 from certool.services.conformity import config_from_settings, evaluate_certificate
 from certool.services.path_revocation import PathRevocationResult
-from certool.services.trustlist import lookup_issuer
+from certool.services.trustlist import lists_signature_note, lookup_issuer
 
 
 def _subject_label(cert: x509.Certificate) -> str:
@@ -59,6 +59,7 @@ def assemble_qualification(
         issuer_report.warnings,
         _revocation_input(revocation) if revocation is not None else None,
         moment,
+        lists_signature_note(),
     )
 
 

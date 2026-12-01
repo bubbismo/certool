@@ -130,7 +130,7 @@ def test_html_e_testo_proteggono_i_valori_e_dichiarano_i_limiti() -> None:
     assert "<script>" not in html and "&lt;script&gt;" in html
     assert "http://" not in html and "https://" not in html and "src=" not in html
     text = render_text(report)
-    assert "non è una certificazione" in text and "firma XML" in text
+    assert "non è una certificazione" in text and "criteri (policy)" in text
 
 
 def test_salvataggio_html_e_testo(tmp_path: Path, ca: Ca) -> None:

@@ -1,7 +1,7 @@
 """Caso d'uso: liste di fiducia UE (importazione, elenco) e ricerca dell'emittente.
 
 Le liste sono file XML pubblici (ETSI TS 119 612) che l'utente importa da disco. Questo modulo
-non usa la rete. La firma XML delle liste NON viene verificata: ogni risultato lo dichiara.
+non usa la rete. La firma XML delle liste si verifica in `trustlist_signature`.
 """
 
 from collections.abc import Sequence
@@ -24,6 +24,11 @@ from certool.core.trustlist import (
 )
 from certool.infrastructure import trustlist_store
 from certool.infrastructure.files import write_file
+from certool.services.trustlist_signature import (
+    ListSignature,
+    evaluate_signatures,
+    signature_note,
+)
 
 __all__ = [
     "Hit",
@@ -34,6 +39,7 @@ __all__ = [
     "Verdict",
     "import_trust_list",
     "import_trust_list_bytes",
+    "lists_signature_note",
     "list_trust_lists",
     "lookup_issuer",
     "lookup_text",
@@ -57,12 +63,15 @@ class TrustListInfo:
     providers: int
     services: int
     qualified_cas: int  # servizi CA/QC
-    signed: bool  # l'elemento Signature c'è: la firma NON è verificata
+    signed: bool  # l'elemento Signature c'è (da solo non dice che sia verificata)
     is_list_of_lists: bool
     size: int
+    signature: ListSignature | None = None  # esito della verifica della firma XML
 
 
-def _info(trust_list: TrustList, now: datetime | None = None) -> TrustListInfo:
+def _info(
+    trust_list: TrustList, now: datetime | None = None, signature: ListSignature | None = None
+) -> TrustListInfo:
     services = [s for p in trust_list.providers for s in p.services]
     return TrustListInfo(
         sha256=trust_list.sha256,
@@ -79,6 +88,7 @@ def _info(trust_list: TrustList, now: datetime | None = None) -> TrustListInfo:
         signed=trust_list.signed,
         is_list_of_lists=trust_list.is_list_of_lists,
         size=trust_list.size,
+        signature=signature,
     )
 
 
@@ -106,7 +116,15 @@ def load_trust_lists() -> list[TrustList]:
 
 
 def list_trust_lists() -> tuple[TrustListInfo, ...]:
-    return tuple(_info(t) for t in load_trust_lists())
+    lists = load_trust_lists()
+    signatures = evaluate_signatures(lists)
+    return tuple(_info(t, signature=signatures.get(t.sha256)) for t in lists)
+
+
+def lists_signature_note() -> str:
+    """Una frase sullo stato della firma XML delle liste importate (per i rapporti)."""
+    lists = load_trust_lists()
+    return signature_note(lists, evaluate_signatures(lists))
 
 
 def import_trust_list_bytes(data: bytes) -> tuple[TrustListInfo, TrustListInfo | None]:
@@ -150,16 +168,25 @@ def remove_trust_list(sha256: str) -> bool:
 # --- ricerca ---
 
 
-def service_certificates(at: datetime | None = None) -> tuple[x509.Certificate, ...]:
+def service_certificates(
+    at: datetime | None = None, *, only_verified: bool = False
+) -> tuple[x509.Certificate, ...]:
     """I certificati dei servizi CA/QC con stato attivo alla data `at`, dalle liste importate.
 
-    Servono come ancore facoltative nella validazione del percorso. Dato che la firma XML delle
-    liste non è verificata, usarli è una scelta esplicita dell'utente.
+    Servono come ancore facoltative nella validazione del percorso. Con `only_verified` si
+    usano solo le liste la cui firma XML è verificata; altrimenti è una scelta dell'utente
+    fidarsi anche delle altre.
     """
     moment = at or datetime.now(UTC)
     found: dict[bytes, x509.Certificate] = {}
-    for trust_list in load_trust_lists():
+    lists = load_trust_lists()
+    signatures = evaluate_signatures(lists) if only_verified else {}
+    for trust_list in lists:
         if trust_list.is_list_of_lists:
+            continue
+        if only_verified and not (
+            trust_list.sha256 in signatures and signatures[trust_list.sha256].verified
+        ):
             continue
         for provider in trust_list.providers:
             for service in provider.services:
@@ -190,18 +217,16 @@ def lookup_issuer(
     all_lists = load_trust_lists()
     searchable = [t for t in all_lists if not t.is_list_of_lists]
     lookup = find_issuer(searchable, cert, at or datetime.now(UTC), issuers)
-    infos = tuple(_info(t, lookup.date) for t in searchable)
+    signatures = evaluate_signatures(all_lists)
+    infos = tuple(_info(t, lookup.date, signatures.get(t.sha256)) for t in searchable)
     warnings: list[str] = []
     if not searchable:
         warnings.append(
-            "Nessuna lista di fiducia importata: importa le liste dei Paesi (Strumenti → "
+            "Nessuna lista di fiducia importata: importa le liste dei Paesi (Fiducia → "
             "«Liste di fiducia UE...») per poter cercare l'emittente."
         )
-    else:
-        warnings.append(
-            "La firma XML delle liste non è stata verificata: il contenuto è quello del file "
-            "importato, non ne è provata l'autenticità."
-        )
+    elif not all(i.signature is not None and i.signature.verified for i in infos):
+        warnings.append(signature_note(searchable, signatures))
     expired = [i.territory for i in infos if i.expired]
     if expired:
         warnings.append(

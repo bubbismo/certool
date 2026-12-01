@@ -22,8 +22,6 @@ DISCLAIMER = (
 )
 
 LIMITS = (
-    "La firma XML delle liste di fiducia non è verificata: l'autenticità delle liste importate "
-    "non è provata.",
     "La validazione del percorso non elabora i criteri (policy) di certificazione e usa solo le "
     "ancore di fiducia scelte dall'utente.",
     "I controlli ETSI che richiedono dati esterni (politiche del prestatore, registri, "
@@ -266,6 +264,7 @@ def build_report(
     trust_warnings: tuple[str, ...],
     revocation: RevocationInput | None,
     generated_at: datetime,
+    signature_note: str = "",
 ) -> QualificationReport:
     sections = (
         _conformity_section(conformity),
@@ -276,7 +275,14 @@ def build_report(
     cross = _cross_checks(conformity, lookup)
     conclusion, reasons = _conclude(sections, cross)
     return QualificationReport(
-        subject, generated_at, path.validation_time, sections, cross, conclusion, reasons
+        subject,
+        generated_at,
+        path.validation_time,
+        sections,
+        cross,
+        conclusion,
+        reasons,
+        (signature_note, *LIMITS) if signature_note else LIMITS,
     )
 
 
