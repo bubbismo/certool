@@ -118,6 +118,32 @@ def import_signers(path: Path) -> tuple[SignerInfo, ...]:
     return tuple(added)
 
 
+def list_signer(sha256: str) -> SignerInfo | None:
+    """Il certificato che ha firmato correttamente la lista (SHA-256 del file), se c'è."""
+    check = _check(sha256)
+    if check is None or check.outcome is not Outcome.VALID or check.signer is None:
+        return None
+    try:
+        return _describe(x509.load_der_x509_certificate(check.signer))
+    except ValueError:
+        return None
+
+
+def trust_list_signer(sha256: str) -> SignerInfo:
+    """Rende fidato il firmatario di una lista già importata (scelta esplicita dell'utente).
+
+    Vale per tutte le liste firmate da quel certificato. Richiede che la firma sia corretta.
+    """
+    check = _check(sha256)
+    if check is None or check.outcome is not Outcome.VALID or check.signer is None:
+        raise CerToolError("La firma di questa lista non è corretta: non si può fidarsi.")
+    cert = x509.load_der_x509_certificate(check.signer)
+    info = _describe(cert)
+    if info.sha256 not in {s.sha256 for s in list_signers()}:
+        signerstore.store_signer(info.sha256, cert.public_bytes(serialization.Encoding.PEM))
+    return info
+
+
 def adopt_first_signer(data: bytes) -> str:
     """Fiducia al primo uso: memorizza il firmatario della lista principale appena scaricata.
 
@@ -260,6 +286,8 @@ __all__ = [
     "SignatureStatus",
     "SignerInfo",
     "adopt_first_signer",
+    "list_signer",
+    "trust_list_signer",
     "evaluate_signatures",
     "import_signers",
     "list_signers",

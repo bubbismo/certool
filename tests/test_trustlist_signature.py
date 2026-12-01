@@ -267,3 +267,39 @@ def test_finestra_dei_firmatari(
     monkeypatch.setattr(QMessageBox, "question", lambda *a, **k: QMessageBox.StandardButton.Yes)
     dialog._remove()
     assert dialog.table.rowCount() == 0
+
+
+def test_fidarsi_del_firmatario_di_una_lista_gia_importata(
+    qapp: QApplication, tmp_path: Path, ca: Ca, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    key, cert = make_signer("Commissione")
+    put(tmp_path, "it.xml", national(ca, key, cert))
+    dialog = TrustListDialog(MainWindow())
+    infos: list[str] = []
+    monkeypatch.setattr(QMessageBox, "information", lambda p, t, x: infos.append(x))
+    dialog._trust_signer()  # nessuna riga selezionata
+    assert infos == ["Seleziona prima una lista."]
+    dialog.table.selectRow(0)
+    monkeypatch.setattr(QMessageBox, "question", lambda *a, **k: QMessageBox.StandardButton.No)
+    dialog._trust_signer()
+    assert list_signers() == ()  # «No» non memorizza nulla
+    monkeypatch.setattr(QMessageBox, "question", lambda *a, **k: QMessageBox.StandardButton.Yes)
+    dialog._trust_signer()
+    assert [s.subject for s in list_signers()] == ["CN=Commissione"]
+    assert cell(dialog, 0, 6).text() == SignatureStatus.VERIFIED.value
+
+
+def test_non_ci_si_fida_di_una_firma_non_valida(
+    qapp: QApplication, tmp_path: Path, ca: Ca, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    key, cert = make_signer()
+    data = national(ca, key, cert).replace(b"<TSLSequenceNumber>12<", b"<TSLSequenceNumber>13<")
+    put(tmp_path, "it.xml", data)
+    dialog = TrustListDialog(MainWindow())
+    dialog.table.selectRow(0)
+    warned: list[str] = []
+    monkeypatch.setattr(QMessageBox, "warning", lambda p, t, x: warned.append(t))
+    dialog._trust_signer()
+    assert warned == ["Firmatario"] and list_signers() == ()
+    with pytest.raises(CerToolError):
+        sig_service.trust_list_signer(list_trust_lists()[0].sha256)

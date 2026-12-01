@@ -44,8 +44,10 @@ from certool.services.trustlist_signature import (
     SignatureStatus,
     SignerInfo,
     import_signers,
+    list_signer,
     list_signers,
     remove_signer,
+    trust_list_signer,
 )
 
 _RED, _AMBER, _GREEN = QColor(217, 48, 37, 70), QColor(227, 148, 0, 70), QColor(30, 142, 62, 55)
@@ -218,11 +220,17 @@ class TrustListDialog(QDialog):
             "I certificati con cui è firmata la lista principale: da qui parte la verifica"
         )
         self.signers_button.clicked.connect(self._signers_dialog)
+        self.trust_button = QPushButton("Fidati del firmatario...")
+        self.trust_button.setToolTip(
+            "Rende fidato il certificato con cui è firmata la lista selezionata"
+        )
+        self.trust_button.clicked.connect(self._trust_signer)
         self.remove_button = QPushButton("Rimuovi la selezionata")
         self.remove_button.clicked.connect(self._remove)
         row.addWidget(add)
         row.addWidget(self.download_button)
         row.addWidget(self.signers_button)
+        row.addWidget(self.trust_button)
         row.addWidget(self.remove_button)
         row.addStretch()
         layout.addLayout(row)
@@ -257,6 +265,40 @@ class TrustListDialog(QDialog):
                     elif not info.signed:
                         item.setBackground(QBrush(_RED))
                 self.table.setItem(row, column, item)
+
+    def _trust_signer(self) -> None:
+        rows = self.table.selectionModel().selectedRows()
+        if not rows:
+            QMessageBox.information(self, "Firmatario", "Seleziona prima una lista.")
+            return
+        info = self._infos[rows[0].row()]
+        signer = list_signer(info.sha256)
+        if signer is None:
+            QMessageBox.warning(
+                self,
+                "Firmatario",
+                "La firma di questa lista non è corretta (o manca): non si può fidarsi.",
+            )
+            return
+        answer = QMessageBox.question(
+            self,
+            "Fidarsi del firmatario?",
+            f"La lista di {info.territory} è firmata da:\n\n{signer.subject}\n"
+            f"Scade il {_date(signer.not_after)}\nSHA-256: {signer.sha256}\n\n"
+            "Se confermi, il programma si fiderà di questo certificato per autenticare le liste "
+            "(vale per tutte quelle firmate da lui). Confronta l'impronta con quella pubblicata "
+            "dall'UE se vuoi essere sicuro.",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,
+        )
+        if answer != QMessageBox.StandardButton.Yes:
+            return
+        try:
+            trust_list_signer(info.sha256)
+        except CerToolError as exc:
+            QMessageBox.warning(self, "Firmatario", str(exc))
+            return
+        self.refresh()
 
     def _signers_dialog(self) -> None:
         SignersDialog(self).exec()
