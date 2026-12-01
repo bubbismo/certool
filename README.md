@@ -31,6 +31,11 @@ Documenti: [requisiti](docs/requisiti.md) · [piano di sviluppo](docs/piano.md).
 | **P12** | Cambio password, ricifratura con algoritmi moderni, creazione da chiave, certificato e catena. |
 | **CSR** | Generazione di chiave (RSA 2048/3072/4096, EC P-256/384/521) e CSR con soggetto, SAN, key usage, EKU, policy, estensioni personalizzate e attributi. Lettura di CSR esistenti. |
 
+## Scarica
+
+Prendi `CerTool.exe` dalla pagina delle [Release](../../releases): è un unico file, non richiede
+installazione.
+
 ## Avvio per sviluppo
 
 ```powershell
