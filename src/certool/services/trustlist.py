@@ -31,6 +31,7 @@ from certool.services.trustlist_signature import (
 )
 
 __all__ = [
+    "CaFromList",
     "Hit",
     "IssuerReport",
     "Lookup",
@@ -38,6 +39,7 @@ __all__ = [
     "TrustListInfo",
     "Verdict",
     "import_trust_list",
+    "find_ca_certificates",
     "import_trust_list_bytes",
     "lists_signature_note",
     "list_trust_lists",
@@ -196,6 +198,56 @@ def service_certificates(
                 for der in service.identity.certificates:
                     if der not in found and (cert := load_service_certificate(der)) is not None:
                         found[der] = cert
+    return tuple(found.values())
+
+
+@dataclass(frozen=True)
+class CaFromList:
+    """Un certificato di CA trovato nelle liste importate, con la sua provenienza."""
+
+    certificate: x509.Certificate
+    territory: str
+    provider: str
+    service: str
+    signature: ListSignature | None  # stato della firma XML della lista di provenienza
+
+    @property
+    def origin(self) -> str:
+        text = f"liste di fiducia UE, {self.territory}: {self.provider} - {self.service}"
+        if self.signature is not None and not self.signature.verified:
+            text += f" (la firma XML della lista non è verificata: {self.signature.status.value})"
+        return text
+
+
+def find_ca_certificates(issuer: x509.Name, at: datetime | None = None) -> tuple[CaFromList, ...]:
+    """I certificati di CA delle liste importate il cui nome è `issuer`, attivi alla data `at`.
+
+    Nessuna rete. Chi li usa deve comunque controllare la firma del certificato da verificare.
+    """
+    moment = at or datetime.now(UTC)
+    found: dict[bytes, CaFromList] = {}
+    lists = load_trust_lists()
+    signatures = evaluate_signatures(lists)
+    for trust_list in lists:
+        if trust_list.is_list_of_lists:
+            continue
+        for provider in trust_list.providers:
+            for service in provider.services:
+                period = service.status_at(moment)
+                if not service.is_qualified_ca or period is None or not period.active:
+                    continue
+                for der in service.identity.certificates:
+                    if der in found:
+                        continue
+                    cert = load_service_certificate(der)
+                    if cert is not None and cert.subject == issuer:
+                        found[der] = CaFromList(
+                            cert,
+                            trust_list.territory,
+                            provider.name,
+                            service.name,
+                            signatures.get(trust_list.sha256),
+                        )
     return tuple(found.values())
 
 
