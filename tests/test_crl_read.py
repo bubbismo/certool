@@ -15,6 +15,7 @@ from cryptography.hazmat.primitives.asymmetric import padding, rsa  # noqa: E402
 from cryptography.x509.oid import NameOID  # noqa: E402
 from PySide6.QtWidgets import QApplication, QFileDialog, QMessageBox  # noqa: E402
 
+from certool import __version__
 from certool.core import details as details_module  # noqa: E402
 from certool.core.crl import (  # noqa: E402
     describe_crl,
@@ -406,7 +407,7 @@ def test_apertura_di_una_crl_dalla_finestra(
     window = MainWindow()
     _open(window, tmp_path, crl.public_bytes(PEM), "senza_estensione_nota.xyz")
     assert messages == []
-    assert window.windowTitle() == "CerTool - senza_estensione_nota.xyz"
+    assert window.windowTitle() == f"CerTool {__version__} - senza_estensione_nota.xyz"
     assert window._chain.item(0).text() == "CRL: CA Prova"
     panel = window._detail
     assert panel.isTabVisible(panel.indexOf(panel.revoked))
@@ -478,7 +479,7 @@ def test_crl_scaricata_si_apre_da_memoria(
 ) -> None:
     window = MainWindow()
     window.show_downloaded_crl(crl.public_bytes(DER), "ca.crl")
-    assert window.windowTitle() == "CerTool - ca.crl"
+    assert window.windowTitle() == f"CerTool {__version__} - ca.crl"
     assert window._detail.revoked.table.rowCount() == 3
     assert window._source is None  # non c'è un file su disco da cui estrarre
 

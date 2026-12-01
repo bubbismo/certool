@@ -106,7 +106,7 @@ class MainWindow(QMainWindow):
     def __init__(self) -> None:
         super().__init__()
         self._settings = load_settings()
-        self.setWindowTitle("CerTool")
+        self.setWindowTitle(f"CerTool {__version__}")
         self.resize(1000, 680)
         self.setAcceptDrops(True)
         self._result: InspectionResult | None = None
@@ -463,7 +463,7 @@ class MainWindow(QMainWindow):
         self._ts = None
         self._compare_imprint_action.setEnabled(False)
         self._signature_state = (_NOT_VERIFIED, None)
-        self.setWindowTitle(f"CerTool - {inspection.file_name}")
+        self.setWindowTitle(f"CerTool {__version__} - {inspection.file_name}")
         self.statusBar().showMessage(f"{inspection.file_name}  ·  CRL")
         info = inspection.info
         self._chain.clear()
@@ -495,7 +495,7 @@ class MainWindow(QMainWindow):
         self._ts = inspection
         self._signature_state = (_NOT_VERIFIED, None)
         self._ts_imprint = (_IMPRINT_NOT_CHECKED, None)
-        self.setWindowTitle(f"CerTool - {inspection.file_name}")
+        self.setWindowTitle(f"CerTool {__version__} - {inspection.file_name}")
         self.statusBar().showMessage(f"{inspection.file_name}  ·  Marca temporale")
         info = inspection.info
         self._chain.clear()
@@ -562,7 +562,7 @@ class MainWindow(QMainWindow):
         self._ts = None
         self._compare_imprint_action.setEnabled(False)
         self._signature_state = (_NOT_VERIFIED, None)
-        self.setWindowTitle(f"CerTool - {inspection.file_name}")
+        self.setWindowTitle(f"CerTool {__version__} - {inspection.file_name}")
         self.statusBar().showMessage(f"{inspection.file_name}  ·  Risposta OCSP")
         info = inspection.info
         self._chain.clear()
@@ -693,7 +693,7 @@ class MainWindow(QMainWindow):
         self._verify_signature_action.setEnabled(False)
         self._result = None
         self._source = None
-        self.setWindowTitle(f"CerTool - {inspection.file_name}")
+        self.setWindowTitle(f"CerTool {__version__} - {inspection.file_name}")
         self.statusBar().showMessage(f"{inspection.file_name}  ·  Richiesta di certificato (CSR)")
         info = inspection.info
         self._chain.clear()
@@ -721,7 +721,7 @@ class MainWindow(QMainWindow):
         self._verify_signature_action.setEnabled(False)
         self._single_view = False
         self._result = result
-        self.setWindowTitle(f"CerTool - {result.file_name}")
+        self.setWindowTitle(f"CerTool {__version__} - {result.file_name}")
         count = len(result.certificates)
         self.statusBar().showMessage(
             f"{result.file_name}  ·  {result.source_format}  ·  "

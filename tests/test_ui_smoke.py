@@ -10,6 +10,7 @@ from cryptography.hazmat.primitives.serialization import pkcs12  # noqa: E402
 from PySide6.QtCore import Qt  # noqa: E402
 from PySide6.QtWidgets import QApplication, QFormLayout  # noqa: E402
 
+from certool import __version__
 from certool.services.inspection import inspect_bytes  # noqa: E402
 from certool.ui.main_window import MainWindow  # noqa: E402
 
@@ -20,7 +21,7 @@ def test_apertura_pem_mostra_i_dettagli(self_signed_cert: x509.Certificate, tmp_
     path.write_bytes(self_signed_cert.public_bytes(serialization.Encoding.PEM))
     window = MainWindow()
     window.open_path(path)
-    assert window.windowTitle() == "CerTool - prova.pem"
+    assert window.windowTitle() == f"CerTool {__version__} - prova.pem"
     assert window._chain.count() == 1
     assert window._chain.item(0).text() == "Test Cert"
     assert window._detail.summary._form.rowCount() == 12
@@ -74,7 +75,7 @@ def test_apertura_csr(rsa_key: rsa.RSAPrivateKey, tmp_path: Path) -> None:
     path.write_bytes(csr.public_bytes(serialization.Encoding.PEM))
     window = MainWindow()
     window.open_path(path)
-    assert window.windowTitle() == "CerTool - r.csr"
+    assert window.windowTitle() == f"CerTool {__version__} - r.csr"
     assert window._chain.item(0).text() == "CSR: Richiedente"
     assert "Firma: valida" in window._summary.text()
     assert (
