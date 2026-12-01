@@ -138,7 +138,7 @@ def test_ricerca_qualificato_con_le_avvertenze(tmp_path: Path, ca: Ca) -> None:
     report = lookup_issuer(make_leaf(ca).public_bytes(DER), at=NOW)
     assert report.lookup.verdict is Verdict.QUALIFIED and report.lookup.lists_used == 1
     assert report.lists[0].territory == "IT"
-    assert any("firma XML non è verificata per: IT" in w for w in report.warnings)
+    assert any("firma XML non è verificata per 1 liste su 1: IT" in w for w in report.warnings)
     assert not any("scadute" in w for w in report.warnings)
     late = lookup_issuer(make_leaf(ca).public_bytes(DER), at=datetime(2027, 1, 1, tzinfo=UTC))
     assert any("Liste scadute" in w and "IT" in w for w in late.warnings)

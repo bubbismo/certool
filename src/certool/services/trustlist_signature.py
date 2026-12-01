@@ -226,7 +226,8 @@ def _status(check: SignatureCheck | None, allowed: set[bytes], pinned: bool) -> 
     why = (
         "il certificato di firma non è tra quelli fidati"
         if pinned
-        else "nessun certificato di firma fidato importato: importalo da «Firmatari fidati»"
+        else "non ci sono firmatari fidati: scarica la lista principale (Fiducia → Liste di "
+        "fiducia UE) o usa «Fidati del firmatario...»"
     )
     return ListSignature(
         SignatureStatus.UNTRUSTED_SIGNER, f"{check.detail} Ma {why}.", name, not_after
@@ -260,25 +261,40 @@ def evaluate_signatures(lists: Sequence[TrustList]) -> dict[str, ListSignature]:
     return result
 
 
+def _territories(codes: list[str], limit: int = 6) -> str:
+    codes = sorted(codes)
+    if len(codes) <= limit:
+        return ", ".join(codes)
+    return ", ".join(codes[:limit]) + f" e altre {len(codes) - limit}"
+
+
 def signature_note(lists: Sequence[TrustList], statuses: dict[str, ListSignature]) -> str:
     """Una frase sullo stato della firma delle liste in cui si è cercato (per i rapporti)."""
     searched = [t for t in lists if not t.is_list_of_lists]
     if not searched:
         return ""
-    bad = sorted(
-        f"{t.territory} ({statuses[t.sha256].status.value})"
-        for t in searched
-        if t.sha256 in statuses and not statuses[t.sha256].verified
-    )
-    if not bad:
+    groups: dict[SignatureStatus, list[str]] = {}
+    for t in searched:
+        status = statuses.get(t.sha256)
+        if status is not None and not status.verified:
+            groups.setdefault(status.status, []).append(t.territory)
+    if not groups:
         return (
             f"La firma XML di tutte le liste di fiducia usate ({len(searched)}) è verificata "
             "rispetto ai firmatari che hai scelto di fidarti."
         )
-    return (
-        "La firma XML non è verificata per: " + ", ".join(bad) + ". Di quelle liste conta il "
-        "contenuto del file importato, non ne è provata l'autenticità."
+    parts = [f"{_territories(c)} ({s.value})" for s, c in groups.items()]
+    note = (
+        f"La firma XML non è verificata per {sum(len(c) for c in groups.values())} liste "
+        f"su {len(searched)}: " + "; ".join(parts) + ". Di quelle liste conta il contenuto del "
+        "file importato, non ne è provata l'autenticità."
     )
+    if SignatureStatus.UNTRUSTED_SIGNER in groups and not any(t.is_list_of_lists for t in lists):
+        note += (
+            " Manca la lista principale dell'UE: scaricala da Fiducia → Liste di fiducia UE → "
+            "«Scarica dalla rete...» (oppure usa «Fidati del firmatario...»)."
+        )
+    return note
 
 
 __all__ = [

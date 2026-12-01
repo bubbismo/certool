@@ -125,7 +125,7 @@ def test_senza_firmatari_fidati_la_firma_e_corretta_ma_non_riconosciuta(
     info = list_trust_lists()[0]
     assert info.signature is not None
     assert info.signature.status is SignatureStatus.UNTRUSTED_SIGNER
-    assert "importalo" in info.signature.detail
+    assert "firmatari fidati" in info.signature.detail
 
 
 def test_firmatario_fidato_verifica_la_lista(tmp_path: Path, ca: Ca) -> None:
@@ -200,7 +200,7 @@ def test_ricerca_e_ancore_tengono_conto_della_firma(tmp_path: Path, ca: Ca) -> N
     put(tmp_path, "it.xml", national(ca, key, cert))
     leaf = make_leaf(ca).public_bytes(DER)
     before = lookup_issuer(leaf, at=NOW)
-    assert any("firma XML non è verificata per: IT" in w for w in before.warnings)
+    assert any("firma XML non è verificata per 1 liste su 1: IT" in w for w in before.warnings)
     assert "non è verificata" in lists_signature_note()
     assert len(service_certificates(NOW)) == 1
     assert service_certificates(NOW, only_verified=True) == ()
@@ -303,3 +303,16 @@ def test_non_ci_si_fida_di_una_firma_non_valida(
     assert warned == ["Firmatario"] and list_signers() == ()
     with pytest.raises(CerToolError):
         sig_service.trust_list_signer(list_trust_lists()[0].sha256)
+
+
+def test_la_nota_e_compatta_e_suggerisce_la_lista_principale(tmp_path: Path) -> None:
+    for code in ("AT", "BE", "BG", "CZ", "DE", "DK", "EL", "FI"):
+        ca = make_ca(f"CA {code}")
+        key, cert = make_signer(f"Firmatario {code}")
+        unsigned = tsl(provider(service(identity(ca))), territory=code, signature=False)
+        put(tmp_path, f"{code}.xml", sign(unsigned, key, cert))
+    note = lists_signature_note()
+    assert "non è verificata per 8 liste su 8" in note
+    assert "e altre 2" in note and note.count("firmatario non riconosciuto") == 1
+    assert "Manca la lista principale" in note
+    assert "Scarica dalla rete" in note

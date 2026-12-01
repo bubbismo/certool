@@ -79,3 +79,20 @@ def test_tema_chiaro_e_scuro(qapp: QApplication) -> None:
     apply_theme(qapp, False)
     qapp.setStyleSheet("")  # non lasciare il foglio di stile agli altri test
     assert not status_icon("#1e8e3e").isNull()
+
+
+def test_pulsanti_standard_di_qt_in_italiano(qapp: QApplication) -> None:
+    from PySide6.QtWidgets import QDialogButtonBox
+
+    from certool.ui.app import _install_italian_qt_texts
+
+    translator = _install_italian_qt_texts(qapp)
+    assert translator is not None
+    try:
+        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Close)
+        assert (
+            buttons.button(QDialogButtonBox.StandardButton.Close).text().replace("&", "")
+            == "Chiudi"
+        )
+    finally:
+        qapp.removeTranslator(translator)
