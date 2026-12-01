@@ -448,8 +448,9 @@ class DownloadConsentDialog(QDialog):
             "<b>Cosa viaggia.</b> Una normale richiesta web per ciascun indirizzo: non viene "
             "inviato nulla dei tuoi certificati né altri dati, ma i server vedono il tuo "
             "indirizzo IP. La firma XML delle liste scaricate si verifica solo se hai "
-            "importato i <b>firmatari fidati</b>: altrimenti contano solo se ti fidi "
-            "dell'indirizzo da cui arrivano."
+            "importato i <b>firmatari fidati</b>. Se non ne hai ancora, il certificato di "
+            "firma della lista principale scaricata viene memorizzato come fidato (fiducia al "
+            "primo uso: l'autenticità poggia sul collegamento https con il server dell'UE)."
         )
         note.setWordWrap(True)
         layout.addWidget(note)

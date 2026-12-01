@@ -118,6 +118,42 @@ def import_signers(path: Path) -> tuple[SignerInfo, ...]:
     return tuple(added)
 
 
+def adopt_first_signer(data: bytes) -> str:
+    """Fiducia al primo uso: memorizza il firmatario della lista principale appena scaricata.
+
+    Da chiamare SOLO per la lista principale scaricata dall'indirizzo fisso del programma, in
+    https (lo controlla il chiamante). L'autenticità poggia su quel collegamento. Si memorizza
+    solo se la firma è corretta e se non c'è già un firmatario fidato: un firmatario diverso da
+    quelli già fidati non viene mai accettato da solo (può essere un rinnovo, ma anche un
+    inganno) e va importato dall'utente. Restituisce la frase da mostrare all'utente.
+    """
+    check = verify_enveloped_signature(data)
+    if check.outcome is not Outcome.VALID or check.signer is None:
+        return "Firma della lista non valida: nessun firmatario memorizzato."
+    try:
+        cert = x509.load_der_x509_certificate(check.signer)
+    except ValueError:
+        return "Certificato di firma non leggibile: nessun firmatario memorizzato."
+    info = _describe(cert)
+    key = public_key_der(check.signer)
+    existing = _stored_signers()
+    known = {public_key_der(c.public_bytes(serialization.Encoding.DER)) for c in existing}
+    if key in known:
+        return "Firma verificata con un firmatario già fidato."
+    if existing:
+        return (
+            "Il firmatario di questa lista è diverso da quelli già fidati: non lo memorizzo. "
+            f"Se è un rinnovo, verifica l'impronta SHA-256 ({info.sha256}) e importalo da "
+            "«Firmatari fidati»."
+        )
+    signerstore.store_signer(info.sha256, cert.public_bytes(serialization.Encoding.PEM))
+    log.info("Firmatario della lista principale memorizzato al primo uso")
+    return (
+        f"Firmatario memorizzato al primo uso (SHA-256 {info.sha256}): l'autenticità poggia "
+        "sul collegamento https con il server dell'UE."
+    )
+
+
 def remove_signer(sha256: str) -> bool:
     return signerstore.delete_signer(sha256)
 
@@ -223,6 +259,7 @@ __all__ = [
     "ListSignature",
     "SignatureStatus",
     "SignerInfo",
+    "adopt_first_signer",
     "evaluate_signatures",
     "import_signers",
     "list_signers",
