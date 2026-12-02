@@ -141,7 +141,7 @@ def test_informazioni_non_rivelano_dati(
     shown: list[str] = []
     monkeypatch.setattr(QMessageBox, "about", lambda parent, title, text: shown.append(text))
     MainWindow()._about()
-    assert "1.0.2" in shown[0]
+    assert "1.0.3" in shown[0]
     assert "telemetria" in shown[0]
     assert os.environ["CERTOOL_HOME"] in shown[0]
 
