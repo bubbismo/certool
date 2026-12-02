@@ -53,7 +53,11 @@ def test_contenuto_dei_gruppi(qapp: QApplication) -> None:
     revocation = next(
         a.menu() for a in menus["Verifica"].actions() if a.text() == "Stato di revoca"
     )
-    assert _labels(revocation) == ["Con la CRL...", "Con l'OCSP..."]
+    assert _labels(revocation) == [
+        "Con la CRL...",
+        "Con l'OCSP...",
+        "Con l'OCSP da CA e numero di serie...",
+    ]
     assert _labels(menus["Qualificazione UE"]) == [
         "Rapporto di qualificazione...",
         "Verifica l'emittente nelle liste di fiducia UE...",
