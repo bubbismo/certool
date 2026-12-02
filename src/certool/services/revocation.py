@@ -357,7 +357,23 @@ def ocsp_for_certificate(
     Alla richiesta si affida soltanto l'identificativo del certificato (vedi
     `build_ocsp_request`). Stesse regole di `crl_for_certificate` sul consenso e sugli URL.
     """
-    request = build_ocsp_request(cert, issuer)
+    return ocsp_query(
+        build_ocsp_request(cert, issuer),
+        urls,
+        lambda body: evaluate_ocsp(body, cert, issuer, now),
+        fetch=fetch,
+    )
+
+
+def ocsp_query(
+    request: bytes,
+    urls: Sequence[str],
+    evaluate: Callable[[bytes], OcspCheck],
+    *,
+    fetch: Fetcher | None = None,
+) -> OcspOutcome:
+    """Invia `request` ai server OCSP e valuta la risposta con `evaluate`. USA LA RETE."""
+    fetch = fetch or network.fetch
     attempts: list[UrlAttempt] = []
     fallback: OcspOutcome | None = None
     for url in urls:
@@ -369,7 +385,7 @@ def ocsp_for_certificate(
                 content_type=OCSP_REQUEST_TYPE,
                 accept=OCSP_RESPONSE_TYPE,
             )
-            check = evaluate_ocsp(response.body, cert, issuer, now)
+            check = evaluate(response.body)
         except CerToolError as exc:
             attempts.append(UrlAttempt(url, str(exc)))
             continue
@@ -384,6 +400,14 @@ def ocsp_for_certificate(
         return fallback
     log.info("Verifica OCSP non riuscita: nessun server utilizzabile")
     raise OcspUnavailableError(tuple(attempts))
+
+
+def validate_server_url(url: str) -> str:
+    """L'indirizzo pulito di un server scritto dall'utente, o CerToolError. Non usa la rete."""
+    try:
+        return network.validate_url(url)
+    except network.NetworkError as exc:
+        raise CerToolError(f"Indirizzo del server non valido: {exc}") from exc
 
 
 def allowed_urls(

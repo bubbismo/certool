@@ -473,3 +473,8 @@ def run_revocation_check(
     )
     if outcome is not None:
         _show_outcome(parent, plan.subject, outcome, on_analyze)
+
+
+def show_outcome(parent: QWidget, subject: str, outcome: CrlOutcome | OcspOutcome) -> None:
+    """Mostra l'esito di una verifica di revoca (per le altre finestre di verifica)."""
+    _show_outcome(parent, subject, outcome)
