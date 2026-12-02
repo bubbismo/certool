@@ -11,6 +11,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from enum import Enum
 
+from asn1crypto import keys as asn1_keys
 from cryptography import x509
 from cryptography.exceptions import InvalidSignature, UnsupportedAlgorithm
 from cryptography.hazmat.primitives import hashes, serialization
@@ -61,6 +62,43 @@ def build_ocsp_request(cert: x509.Certificate, issuer: x509.Certificate) -> byte
     request = (
         ocsp.OCSPRequestBuilder()
         .add_certificate(cert, issuer, hashes.SHA1())  # noqa: S303 - solo un identificativo
+        .build()
+    )
+    return request.public_bytes(serialization.Encoding.DER)
+
+
+def _digest(algorithm: hashes.HashAlgorithm, data: bytes) -> bytes:
+    hasher = hashes.Hash(algorithm)
+    hasher.update(data)
+    return hasher.finalize()
+
+
+def issuer_hashes(issuer: x509.Certificate, algorithm: hashes.HashAlgorithm) -> tuple[bytes, bytes]:
+    """(hash del nome, hash della chiave) dell'emittente, come nel CertID di RFC 6960.
+
+    L'hash della chiave è calcolato sui soli bit della chiave pubblica (senza l'algoritmo).
+    """
+    name_hash = _digest(algorithm, issuer.subject.public_bytes())
+    spki = issuer.public_key().public_bytes(
+        serialization.Encoding.DER, serialization.PublicFormat.SubjectPublicKeyInfo
+    )
+    # contents = byte dei bit inutilizzati (sempre 0) + i bit della chiave
+    key_bits = asn1_keys.PublicKeyInfo.load(spki)["public_key"].untag().contents[1:]
+    return name_hash, _digest(algorithm, key_bits)
+
+
+def build_ocsp_request_for_serial(serial: int, issuer: x509.Certificate) -> bytes:
+    """La richiesta OCSP per un numero di serie, senza avere il certificato.
+
+    Bastano la CA emittente e il seriale: contiene gli stessi tre dati di sempre (hash del nome
+    e della chiave dell'emittente, seriale). Nessun nonce.
+    """
+    if serial <= 0:
+        raise CerToolError("Il numero di serie deve essere un intero positivo.")
+    name_hash, key_hash = issuer_hashes(issuer, hashes.SHA1())  # noqa: S303 - solo un identificativo
+    request = (
+        ocsp.OCSPRequestBuilder()
+        .add_certificate_by_hash(name_hash, key_hash, serial, hashes.SHA1())  # noqa: S303
         .build()
     )
     return request.public_bytes(serialization.Encoding.DER)
@@ -163,19 +201,12 @@ def _responder_text(response: ocsp.OCSPResponse) -> str:
     return "sconosciuto"
 
 
-def _answers_for(
-    response: ocsp.OCSPResponse, cert: x509.Certificate, issuer: x509.Certificate
-) -> bool:
-    """La risposta riguarda proprio questo certificato (stessi serie ed emittente)?"""
-    if response.serial_number != cert.serial_number:
+def _answers_for(response: ocsp.OCSPResponse, serial: int, issuer: x509.Certificate) -> bool:
+    """La risposta riguarda proprio questo seriale di questa CA (stessi serie ed emittente)?"""
+    if response.serial_number != serial:
         return False
-    reference = (
-        ocsp.OCSPRequestBuilder().add_certificate(cert, issuer, response.hash_algorithm).build()
-    )
-    return (
-        reference.issuer_name_hash == response.issuer_name_hash
-        and reference.issuer_key_hash == response.issuer_key_hash
-    )
+    name_hash, key_hash = issuer_hashes(issuer, response.hash_algorithm)
+    return name_hash == response.issuer_name_hash and key_hash == response.issuer_key_hash
 
 
 def evaluate_ocsp(
@@ -185,11 +216,21 @@ def evaluate_ocsp(
     now: datetime | None = None,
 ) -> OcspCheck:
     """Interpreta una risposta OCSP per `cert`, verificandone corrispondenza, firma e validità."""
+    return evaluate_ocsp_for_serial(data, cert.serial_number, issuer, now)
+
+
+def evaluate_ocsp_for_serial(
+    data: bytes,
+    serial: int,
+    issuer: x509.Certificate,
+    now: datetime | None = None,
+) -> OcspCheck:
+    """Interpreta una risposta OCSP per un seriale emesso da `issuer` (corrispondenza, firma)."""
     now = now or datetime.now(UTC)
     response = load_ocsp_response(data)
     warnings: list[str] = []
 
-    matches = _answers_for(response, cert, issuer)
+    matches = _answers_for(response, serial, issuer)
     if not matches:
         warnings.append(
             "La risposta riguarda un altro certificato o un'altra CA: non è affidabile."

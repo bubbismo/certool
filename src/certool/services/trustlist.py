@@ -219,10 +219,13 @@ class CaFromList:
         return text
 
 
-def find_ca_certificates(issuer: x509.Name, at: datetime | None = None) -> tuple[CaFromList, ...]:
-    """I certificati di CA delle liste importate il cui nome è `issuer`, attivi alla data `at`.
+def find_ca_certificates(
+    issuer: x509.Name | None = None, at: datetime | None = None
+) -> tuple[CaFromList, ...]:
+    """I certificati di CA delle liste importate attivi alla data `at`.
 
-    Nessuna rete. Chi li usa deve comunque controllare la firma del certificato da verificare.
+    Con `issuer` solo quelli il cui nome è `issuer`; senza, tutti. Nessuna rete. Chi li usa per
+    verificare un certificato deve comunque controllare la firma di quel certificato.
     """
     moment = at or datetime.now(UTC)
     found: dict[bytes, CaFromList] = {}
@@ -240,7 +243,7 @@ def find_ca_certificates(issuer: x509.Name, at: datetime | None = None) -> tuple
                     if der in found:
                         continue
                     cert = load_service_certificate(der)
-                    if cert is not None and cert.subject == issuer:
+                    if cert is not None and (issuer is None or cert.subject == issuer):
                         found[der] = CaFromList(
                             cert,
                             trust_list.territory,

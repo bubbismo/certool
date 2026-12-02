@@ -69,6 +69,7 @@ from certool.ui.convert_flow import run_convert
 from certool.ui.csr_flow import run_generate
 from certool.ui.detail_panel import DetailPanel
 from certool.ui.extract_flow import run_extract
+from certool.ui.ocsp_serial_flow import run_ocsp_serial
 from certool.ui.p12_create_flow import run_create
 from certool.ui.p12_flow import protection_text, run_rewrite
 from certool.ui.password_dialog import ask_password
@@ -207,6 +208,13 @@ class MainWindow(QMainWindow):
         self._ocsp_action.setToolTip(
             "Contatta la rete, solo dopo la tua conferma, per interrogare il server OCSP: "
             "il server saprà quale certificato stai controllando"
+        )
+        self._ocsp_serial_action = revocation_menu.addAction(
+            "Con l'OCSP da CA e numero di serie...", lambda: run_ocsp_serial(self)
+        )
+        self._ocsp_serial_action.setToolTip(
+            "Senza il certificato: bastano la CA (da file o dalle liste UE) e il seriale. "
+            "Contatta la rete solo dopo la tua conferma"
         )
         check_menu.addSeparator()
         self._verify_signature_action = check_menu.addAction(
