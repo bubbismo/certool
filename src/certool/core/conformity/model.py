@@ -61,6 +61,20 @@ class Group(Enum):
     EXTERNAL = "I"
 
 
+# nomi dei gruppi per l'utente (le lettere A-I sono sigle interne e non si mostrano da sole)
+GROUP_TITLES: dict[Group, str] = {
+    Group.PROFILE: "Profilazione del certificato",
+    Group.BASE: "Campi base",
+    Group.EXTENSIONS: "Estensioni standard",
+    Group.REVOCATION: "Revoca e accesso alle informazioni della CA",
+    Group.QCSTATEMENTS: "QCStatements",
+    Group.POLICY: "Policy e coerenza",
+    Group.SEMANTICS: "Semantics identifier",
+    Group.VALIDITY_ASSURED: "Validity assured (breve durata)",
+    Group.EXTERNAL: "Da verificare con evidenze esterne",
+}
+
+
 class Applies(Enum):
     ALWAYS = "sempre"
     END_ENTITY = "end-entity"
