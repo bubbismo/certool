@@ -14,7 +14,7 @@ from certool.core.conformity import (
     Verdict,
     evaluate,
 )
-from certool.core.conformity.model import POLICY_CLASSES, Finding, Group
+from certool.core.conformity.model import GROUP_TITLES, POLICY_CLASSES, Finding, Group
 from certool.infrastructure.files import write_file
 from certool.infrastructure.settings import (
     ETSI_CLASSES,
@@ -24,6 +24,7 @@ from certool.infrastructure.settings import (
 )
 
 __all__ = [
+    "GROUP_TITLES",
     "ETSI_EDITIONS",
     "ETSI_SUBJECTS",
     "ConformityConfig",

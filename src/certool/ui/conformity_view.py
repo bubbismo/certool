@@ -3,7 +3,7 @@
 from pathlib import Path
 
 from PySide6.QtCore import Qt
-from PySide6.QtGui import QBrush, QColor, QFontDatabase
+from PySide6.QtGui import QBrush, QColor, QFontDatabase, QPalette
 from PySide6.QtWidgets import (
     QComboBox,
     QFileDialog,
@@ -16,11 +16,13 @@ from PySide6.QtWidgets import (
     QSplitter,
     QTableWidget,
     QTableWidgetItem,
+    QTabWidget,
     QVBoxLayout,
     QWidget,
 )
 
 from certool.services.conformity import (
+    GROUP_TITLES,
     ConformityReport,
     Finding,
     Group,
@@ -31,6 +33,7 @@ from certool.services.conformity import (
 from certool.services.errors import CerToolError
 
 _HEADERS = ["ID", "Esito", "Controllo", "Edizione", "Riscontro"]
+_REF_HEADERS = ["ID", "Gruppo", "Controllo", "Norma", "Titolo della norma", "Requisito"]
 _MARKS = {
     Verdict.PASS: "✔ conforme",
     Verdict.FAIL: "✘ non conforme",
@@ -85,11 +88,43 @@ def finding_details(finding: Finding) -> str:
     return "\n".join(lines)
 
 
+def id_tooltip(finding: Finding) -> str:
+    """Cosa dice l'ID: gruppo, controllo e norme (le sigle da sole non dicono nulla)."""
+    lines = [
+        f"{finding.check_id} · {GROUP_TITLES[finding.group]}",
+        finding.title,
+    ]
+    for source in finding.sources:
+        lines.append(f"Norma: {source.short}")
+    lines.append("Clic sull'ID: apre il riferimento normativo completo")
+    return "\n".join(lines)
+
+
+def reference_rows(findings: list[Finding]) -> list[tuple[str, str, str, str, str, str]]:
+    """Le righe della tabella dei riferimenti: una per controllo e norma, senza doppioni."""
+    rows: list[tuple[str, str, str, str, str, str]] = []
+    seen: set[tuple[str, str, str, str]] = set()
+    for f in findings:
+        group = f"{f.group.value} · {GROUP_TITLES[f.group]}"
+        sources = f.sources or (None,)
+        for source in sources:
+            norm = f"{source.label} {source.edition}".strip() if source else "—"
+            title = source.title if source else "—"
+            requirement = source.requirement if source else "—"
+            key = (f.check_id, norm, title, requirement)
+            if key in seen:
+                continue
+            seen.add(key)
+            rows.append((f.check_id, group, f.title, norm, title, requirement))
+    return rows
+
+
 class ConformityView(QWidget):
     def __init__(self) -> None:
         super().__init__()
         self._report: ConformityReport | None = None
         self._shown: list[Finding] = []
+        self._reference_row: dict[str, int] = {}  # ID -> prima riga della tabella dei riferimenti
         layout = QVBoxLayout(self)
         self.summary = QLabel()
         self.summary.setWordWrap(True)
@@ -120,13 +155,29 @@ class ConformityView(QWidget):
         for column, width in enumerate((60, 140, 330, 90)):
             self.table.setColumnWidth(column, width)
         self.table.itemSelectionChanged.connect(self._show_selected)
+        self.table.cellClicked.connect(self._id_clicked)
         self.details = QPlainTextEdit()
         self.details.setReadOnly(True)
         self.details.setFont(QFontDatabase.systemFont(QFontDatabase.SystemFont.FixedFont))
+        self.references = QTableWidget(0, len(_REF_HEADERS))
+        self.references.setHorizontalHeaderLabels(_REF_HEADERS)
+        self.references.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
+        self.references.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
+        self.references.setSelectionMode(QTableWidget.SelectionMode.SingleSelection)
+        self.references.verticalHeader().setVisible(False)
+        ref_header = self.references.horizontalHeader()
+        ref_header.setSectionResizeMode(QHeaderView.ResizeMode.Interactive)
+        ref_header.setStretchLastSection(True)
+        for column, width in enumerate((60, 170, 300, 170, 320)):
+            self.references.setColumnWidth(column, width)
+        self.references.cellClicked.connect(self._reference_clicked)
+        self.bottom_tabs = QTabWidget()
+        self.bottom_tabs.addTab(self.details, "Dettaglio")
+        self.bottom_tabs.addTab(self.references, "Riferimenti normativi")
         splitter = QSplitter(Qt.Orientation.Vertical)
         splitter.addWidget(self.table)
-        splitter.addWidget(self.details)
-        splitter.setSizes([400, 200])
+        splitter.addWidget(self.bottom_tabs)
+        splitter.setSizes([340, 260])
         layout.addWidget(splitter)
 
     # --- contenuto ---
@@ -160,11 +211,14 @@ class ConformityView(QWidget):
         self.summary.clear()
         self.table.setRowCount(0)
         self.details.clear()
+        self.references.setRowCount(0)
+        self._reference_row = {}
 
     def _fill(self) -> None:
         self.table.setRowCount(0)
         self.details.clear()
         self._shown = []
+        self._fill_references()
         if self._report is None:
             return
         wanted = _FILTERS[self.filter.currentIndex()][1]
@@ -177,10 +231,56 @@ class ConformityView(QWidget):
             tint = _TINTS.get(f.verdict)
             for column, text in enumerate(values):
                 item = QTableWidgetItem(text)
-                item.setToolTip(text)
+                item.setToolTip(id_tooltip(f) if column == 0 else text)
+                if column == 0:
+                    self._style_as_link(item)
                 if tint is not None:
                     item.setBackground(QBrush(tint))
                 self.table.setItem(row, column, item)
+        self._fill_references()
+
+    def _style_as_link(self, item: QTableWidgetItem) -> None:
+        font = item.font()
+        font.setUnderline(True)
+        item.setFont(font)
+        item.setForeground(QBrush(self.palette().color(QPalette.ColorRole.Link)))
+
+    def _fill_references(self) -> None:
+        rows = reference_rows(self._shown)
+        self.references.setRowCount(len(rows))
+        self._reference_row = {}
+        for row, values in enumerate(rows):
+            self._reference_row.setdefault(values[0], row)
+            for column, text in enumerate(values):
+                item = QTableWidgetItem(text)
+                item.setToolTip(text)
+                if column == 0:
+                    self._style_as_link(item)
+                self.references.setItem(row, column, item)
+
+    def _id_clicked(self, row: int, column: int) -> None:
+        """Clic sull'ID: mostra il suo riferimento normativo nella tabella sotto."""
+        if column != 0 or not 0 <= row < len(self._shown):
+            return
+        target = self._reference_row.get(self._shown[row].check_id)
+        if target is None:
+            return
+        self.bottom_tabs.setCurrentWidget(self.references)
+        self.references.selectRow(target)
+        item = self.references.item(target, 0)
+        if item is not None:
+            self.references.scrollToItem(item, QTableWidget.ScrollHint.PositionAtTop)
+
+    def _reference_clicked(self, row: int, column: int) -> None:
+        """Clic sull'ID nei riferimenti: torna al controllo nella tabella principale."""
+        item = self.references.item(row, 0)
+        if column != 0 or item is None:
+            return
+        for index, f in enumerate(self._shown):
+            if f.check_id == item.text():
+                self.table.selectRow(index)
+                self.bottom_tabs.setCurrentWidget(self.details)
+                return
 
     def _show_selected(self) -> None:
         rows = self.table.selectionModel().selectedRows()
