@@ -280,6 +280,14 @@ def c06(ctx: CertContext) -> Outcome:
 
 @check("C-07")
 def c07(ctx: CertContext) -> Outcome:
+    if c.OID_POLICIES in ctx.malformed:
+        if not ctx.policy_oids:
+            return _fail("certificatePolicies presente ma malformata: nessuna policy leggibile.")
+        return _warn(
+            f"certificatePolicies con {len(ctx.policy_oids)} policy, ma la struttura è malformata "
+            "(RFC 5280): un qualificatore non ha la forma prevista.",
+            *[oid_text(o) for o in ctx.policy_oids],
+        )
     if not ctx.policy_oids:
         return _fail("certificatePolicies assente o senza policy.")
     return _pass(

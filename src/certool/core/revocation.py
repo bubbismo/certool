@@ -13,6 +13,7 @@ from cryptography.exceptions import UnsupportedAlgorithm
 
 from certool.core.errors import FormatNotRecognizedError
 from certool.core.extensions import REASON_NAMES
+from certool.core.safe_extensions import certificate_extensions
 
 CLOCK_TOLERANCE = timedelta(minutes=5)  # tolleranza sull'orologio del PC
 MAX_URLS = 5
@@ -85,12 +86,12 @@ def _split_supported(urls: list[str]) -> tuple[list[str], list[str]]:
 def revocation_urls(cert: x509.Certificate) -> RevocationUrls:
     """Gli URL di CRL (punti di distribuzione) e OCSP (AIA) scritti nel certificato."""
     crl_all: list[str] = []
-    for point in _ext(cert.extensions, x509.CRLDistributionPoints) or []:
+    for point in _ext(certificate_extensions(cert), x509.CRLDistributionPoints) or []:
         for name in point.full_name or []:
             if isinstance(name, x509.UniformResourceIdentifier):
                 crl_all.append(name.value)
     ocsp_all: list[str] = []
-    for access in _ext(cert.extensions, x509.AuthorityInformationAccess) or []:
+    for access in _ext(certificate_extensions(cert), x509.AuthorityInformationAccess) or []:
         is_ocsp = access.access_method == x509.oid.AuthorityInformationAccessOID.OCSP
         if is_ocsp and isinstance(access.access_location, x509.UniformResourceIdentifier):
             ocsp_all.append(access.access_location.value)
