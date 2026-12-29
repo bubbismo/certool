@@ -21,6 +21,7 @@ from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import rsa
 
 from certool.core.oids import oid_text
+from certool.core.safe_extensions import certificate_extensions
 
 MAX_DEPTH = 10  # lunghezza massima di un percorso, ancora compresa
 MAX_PATHS = 200  # percorsi alternativi provati al massimo (certificati con cross-firme)
@@ -234,7 +235,9 @@ def _names_of(cert: x509.Certificate) -> list[x509.GeneralName]:
     for attr in cert.subject.get_attributes_for_oid(x509.oid.NameOID.EMAIL_ADDRESS):
         names.append(x509.RFC822Name(str(attr.value)))
     try:
-        san = cert.extensions.get_extension_for_class(x509.SubjectAlternativeName).value
+        san = (
+            certificate_extensions(cert).get_extension_for_class(x509.SubjectAlternativeName).value
+        )
     except (x509.ExtensionNotFound, ValueError):
         return names
     names.extend(san)
@@ -269,7 +272,7 @@ def name_constraint_violation(
 
 def _ext(cert: x509.Certificate, extension_type: type[x509.ExtensionType]):  # type: ignore[no-untyped-def]
     try:
-        return cert.extensions.get_extension_for_class(extension_type)
+        return certificate_extensions(cert).get_extension_for_class(extension_type)
     except (x509.ExtensionNotFound, ValueError):
         return None
 
@@ -296,7 +299,7 @@ def _critical_check(cert: x509.Certificate) -> PathCheck:
     try:
         unknown = [
             e.oid.dotted_string
-            for e in cert.extensions
+            for e in certificate_extensions(cert)
             if e.critical and e.oid.dotted_string not in HANDLED_CRITICAL
         ]
     except ValueError:
@@ -550,7 +553,7 @@ def _notes(links: tuple[PathLink, ...], chain: list[x509.Certificate]) -> tuple[
 
 def _safe_extensions(cert: x509.Certificate) -> list[x509.Extension[x509.ExtensionType]]:
     try:
-        return list(cert.extensions)
+        return list(certificate_extensions(cert))
     except ValueError:
         return []
 

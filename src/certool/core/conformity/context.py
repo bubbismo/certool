@@ -3,6 +3,7 @@
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 
+from asn1crypto import x509 as asn1_x509
 from cryptography import x509
 from cryptography.x509.oid import ExtendedKeyUsageOID, NameOID
 
@@ -13,6 +14,7 @@ from certool.core.conformity.model import (
     ProfileInfo,
     SubjectKind,
 )
+from certool.core.safe_extensions import certificate_extensions, malformed_extension_oids
 
 # --- OID delle estensioni ---
 OID_KEY_USAGE = "2.5.29.15"
@@ -243,6 +245,8 @@ class CertContext:
     qc: QcParse
     key_usage: KeyUsageBits
     policy_oids: tuple[str, ...]
+    # OID delle estensioni con struttura malformata (la libreria non le legge)
+    malformed: frozenset[str] = frozenset()
     policy_classes: dict[str, str] = field(
         default_factory=dict
     )  # OID -> classe (diretta o da mappa)
@@ -273,7 +277,7 @@ class CertContext:
 
 def _key_usage(cert: x509.Certificate) -> KeyUsageBits:
     try:
-        extension = cert.extensions.get_extension_for_class(x509.KeyUsage)
+        extension = certificate_extensions(cert).get_extension_for_class(x509.KeyUsage)
     except (x509.ExtensionNotFound, ValueError):
         return KeyUsageBits()
     value = extension.value
@@ -302,11 +306,8 @@ def _key_usage(cert: x509.Certificate) -> KeyUsageBits:
 
 def _extensions(cert: x509.Certificate) -> dict[str, x509.Extension[x509.ExtensionType]]:
     result: dict[str, x509.Extension[x509.ExtensionType]] = {}
-    try:
-        for extension in cert.extensions:
-            result[extension.oid.dotted_string] = extension
-    except ValueError:  # estensioni duplicate o malformate: la libreria rifiuta tutto
-        return {}
+    for extension in certificate_extensions(cert):
+        result.setdefault(extension.oid.dotted_string, extension)
     return result
 
 
@@ -322,9 +323,22 @@ def _qc_parse(extensions: dict[str, x509.Extension[x509.ExtensionType]]) -> QcPa
 
 def _policy_oids(extensions: dict[str, x509.Extension[x509.ExtensionType]]) -> tuple[str, ...]:
     extension = extensions.get(OID_POLICIES)
-    if extension is None or not isinstance(extension.value, x509.CertificatePolicies):
+    if extension is None:
+        return ()
+    if isinstance(extension.value, x509.UnrecognizedExtension):
+        return _policy_oids_from_bytes(extension.value.value)  # estensione malformata
+    if not isinstance(extension.value, x509.CertificatePolicies):
         return ()
     return tuple(info.policy_identifier.dotted_string for info in extension.value)
+
+
+def _policy_oids_from_bytes(raw: bytes) -> tuple[str, ...]:
+    """Gli identificatori delle policy letti dai byte, anche se i qualificatori sono malformati."""
+    try:
+        policies = asn1_x509.CertificatePolicies.load(raw)
+        return tuple(str(p["policy_identifier"].dotted) for p in policies)
+    except Exception:  # noqa: BLE001 - struttura troppo rovinata: nessuna policy leggibile
+        return ()
 
 
 def _kind(
@@ -458,6 +472,7 @@ def build_context(
         qc=qc,
         key_usage=_key_usage(cert),
         policy_oids=policies,
+        malformed=malformed_extension_oids(cert),
         policy_classes=policy_classes,
         direct_etsi=tuple(direct),
         semantics=tuple(semantics),

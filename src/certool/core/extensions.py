@@ -8,6 +8,7 @@ from certool.core.asn1_dump import dump_der
 from certool.core.models import DetailNode, ExtensionInfo, flatten_nodes
 from certool.core.oids import oid_name, oid_text
 from certool.core.qcstatements import OID_QC_STATEMENTS, decode_qc_statements
+from certool.core.safe_extensions import read_extensions
 
 _KEY_USAGE_FLAGS = (
     ("digital_signature", "Digital Signature"),
@@ -267,15 +268,26 @@ def _decode_extension(
     return False, _generic_nodes(_raw_der(value))
 
 
+MALFORMED_NOTE = (
+    "⚠ Estensione malformata: la sua struttura non rispetta quella prevista dalla norma. "
+    "Il contenuto è mostrato in forma generica."
+)
+
+
 def describe_extensions(cert: x509.Certificate) -> tuple[ExtensionInfo, ...]:
-    return describe_extension_list(cert.extensions)
+    safe = read_extensions(cert)
+    return describe_extension_list(safe.extensions, safe.malformed)
 
 
-def describe_extension_list(extensions: x509.Extensions) -> tuple[ExtensionInfo, ...]:
+def describe_extension_list(
+    extensions: x509.Extensions, malformed: frozenset[str] = frozenset()
+) -> tuple[ExtensionInfo, ...]:
     result = []
     for ext in extensions:
         recognized, nodes = _decode_extension(ext)
         dotted = ext.oid.dotted_string
+        if dotted in malformed:
+            recognized, nodes = False, (DetailNode(MALFORMED_NOTE), *nodes)
         result.append(
             ExtensionInfo(
                 oid=dotted,

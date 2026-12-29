@@ -22,6 +22,7 @@ from cryptography.x509.oid import ExtendedKeyUsageOID, SignatureAlgorithmOID
 from certool.core.errors import CerToolError, FormatNotRecognizedError
 from certool.core.extensions import REASON_NAMES
 from certool.core.revocation import CLOCK_TOLERANCE, RevocationEntry, RevocationStatus
+from certool.core.safe_extensions import certificate_extensions
 
 
 class ResponderRole(Enum):
@@ -161,7 +162,7 @@ def _delegated_problem(
     except (InvalidSignature, UnsupportedAlgorithm, ValueError, TypeError):
         return "Il certificato del risponditore non è stato emesso dalla CA emittente."
     try:
-        usages = cert.extensions.get_extension_for_class(x509.ExtendedKeyUsage).value
+        usages = certificate_extensions(cert).get_extension_for_class(x509.ExtendedKeyUsage).value
     except x509.ExtensionNotFound:
         usages = None
     if usages is None or ExtendedKeyUsageOID.OCSP_SIGNING not in usages:
